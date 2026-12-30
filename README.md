@@ -2,12 +2,13 @@
 
 App web per esercitarsi con la chitarra: lezioni brevi che ascoltano, vanno avanti da sole e si fermano solo sugli errori. Per ora contiene il primo livello, "Prime note": le corde a vuoto e le note naturali sulle corde 6 e 5.
 
-L’app è su https://fretta.stratodev.org. È in `docs/`, che GitHub Pages pubblica così com’è; `docs/CNAME` contiene l’indirizzo. Audio e progressi restano sul telefono.
+Il sito è su https://fretta.stratodev.org e l’app su https://fretta.stratodev.org/app/. GitHub Pages pubblica `docs/` così com’è; `docs/CNAME` contiene l’indirizzo. Audio e progressi restano sul telefono.
 
 | Cartella | Contiene |
 |---|---|
 | `core/` | Kotlin: l'ascolto (`audio`, ripreso da Fretta e regolato su Chrome) e la lezione (`lesson`) |
-| `docs/` | Le schermate. `docs/core/` e l'elenco dei file in `docs/sw.js` sono generati |
+| `docs/` | Il sito: una pagina in italiano e una in inglese |
+| `docs/app/` | Le schermate dell'app. `core/` e l'elenco dei file in `sw.js` sono generati |
 | `recordings/` | 14 registrazioni di chitarra con le note suonate, per i test |
 | `web/` | I controlli dei testi e di una lezione intera in Chromium |
 
@@ -15,7 +16,7 @@ L’app è su https://fretta.stratodev.org. È in `docs/`, che GitHub Pages pubb
 
 ```sh
 ./gradlew :core:jvmTest       # i test dell'ascolto e della lezione
-./gradlew :core:publishWeb    # dopo ogni modifica: ricompila docs/core e aggiorna docs/sw.js
+./gradlew :core:publishWeb    # dopo ogni modifica: ricompila docs/app/core e aggiorna docs/app/sw.js
 node web/check.mjs            # italiano e inglese hanno le stesse voci
 node web/lesson.cjs <cartella immagini> [en-GB]   # una lezione intera (serve Playwright)
 ```

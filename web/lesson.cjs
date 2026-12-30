@@ -6,7 +6,7 @@ const out = process.argv[2], root = path.join(__dirname, "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".wav": "audio/wav", ".png": "image/png", ".webmanifest": "application/manifest+json" };
 const server = http.createServer((q, r) => {
     const u = decodeURIComponent(q.url.split("?")[0]);
-    const file = u.startsWith("/recordings/") ? path.join(root, u) : path.join(root, "docs", u === "/" ? "index.html" : u);
+    const file = u.startsWith("/recordings/") ? path.join(root, u) : path.join(root, "docs", u.endsWith("/") ? `${u}index.html` : u);
     if (!fs.existsSync(file)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { "content-type": TYPES[path.extname(file)] }); fs.createReadStream(file).pipe(r);
 });
@@ -30,7 +30,7 @@ function fakeMic() {
         // Le corde registrate più vicine, portate alla nota voluta.
         window.takes ??= {};
         const [name, from] = window.source(midi);
-        window.takes[name] ??= await ctx.decodeAudioData(await (await fetch(`recordings/${name}`)).arrayBuffer());
+        window.takes[name] ??= await ctx.decodeAudioData(await (await fetch(`/recordings/${name}`)).arrayBuffer());
         const s = new AudioBufferSourceNode(ctx, { buffer: window.takes[name], playbackRate: 2 ** ((midi - from.midi) / 12) });
         const g = new GainNode(ctx, { gain: 1 });
         s.connect(g).connect(window.out);
@@ -57,7 +57,10 @@ function fakeMic() {
         const W = Worker;
         window.Worker = class extends W { constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.view) (window.views ??= []).push({ ...data.view, at: performance.now() }); }); } };
     }, sources);
-    await page.goto(url);
+    await page.goto(url + (process.argv[3]?.startsWith("en") ? "en/" : ""));
+    await page.screenshot({ path: `${out}/sito.png` });
+    await page.click(".open");
+    await page.waitForSelector("#start");
     const shot = (name) => page.screenshot({ path: `${out}/${name}.png`, fullPage: false });
     await shot("percorso");
     await page.click("#start");
@@ -102,7 +105,7 @@ function fakeMic() {
     await page.waitForFunction(() => navigator.serviceWorker.controller || navigator.serviceWorker.getRegistration().then((r) => r?.active?.state === "activated"));
     server.close(); server.closeAllConnections();
     await context.setOffline(true);
-    await page.goto(url);
+    await page.goto(`${url}app/`);
     await page.waitForSelector("#start");
     console.log("senza rete:", await page.textContent("h1"), "/", await page.textContent("#start"), "/ salvati:", await page.evaluate(() => localStorage.getItem("fretta-web.progressi").split("\n").length), "righe");
     console.log("errori della pagina:", errors);
