@@ -5,7 +5,7 @@
 :root { --ink: #17233F; --muted: #55607A; --bg: #F2F5FC; --card: #FFF; --line: #D9E1F0; --blue: #2F4FDB; --blue-dark: #2039A8; --yellow: #FFB938; --good: #D5F2E8; --good-ink: #0A5748; --bad: #FFE4D8; --bad-ink: #7E2C0D; color-scheme: light; }
 * { box-sizing: border-box; }
 html { background: var(--bg); overscroll-behavior: none; }
-body { margin: 0; color: var(--ink); font: 400 17px/1.4 Figtree, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; color: var(--ink); font: 400 17px/1.4 Figtree, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #app { max-width: 480px; min-height: 100dvh; margin: 0 auto; display: flex; flex-direction: column; }
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3, .big { font-family: Fredoka, system-ui, sans-serif; font-weight: 600; line-height: 1.18; }

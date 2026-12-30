@@ -11,5 +11,5 @@ main { flex: 1; display: flex; flex-direction: column; align-items: center; just
 img { width: min(300px, 64vw); height: auto; }
 h1 { margin: 0; font: 600 clamp(32px, 9vw, 46px)/1.15 Fredoka, system-ui, sans-serif; text-wrap: balance; }
 p { margin: 0; color: #55607A; text-wrap: pretty; }
-.open { width: 100%; max-width: 360px; padding: 19px; border-radius: 20px; border-bottom: 4px solid #2039A8; background: #2F4FDB; color: #FFF; font: 600 22px/1.2 Fredoka, system-ui, sans-serif; text-decoration: none; }
+.open { width: 100%; max-width: 360px; padding: 19px; border-radius: 20px; border-bottom: 4px solid #2039A8; background: #2F4FDB; color: #FFF; font: 600 22px/1.2 Fredoka, system-ui, sans-serif; text-decoration: none; -webkit-user-select: none; user-select: none; }
 a:focus-visible { outline: 3px solid #17233F; outline-offset: 3px; }
