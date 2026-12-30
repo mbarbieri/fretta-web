@@ -29,7 +29,7 @@ tasks.register<Sync>("publishWeb") {
     into(rootProject.layout.projectDirectory.dir("docs/core"))
     val docs = rootProject.layout.projectDirectory.dir("docs").asFile
     doLast {
-        val files = docs.walkTopDown().filter { it.isFile && it.name !in setOf("sw.js", ".nojekyll") && "licenze" !in it.path }.sorted()
+        val files = docs.walkTopDown().filter { it.isFile && it.name !in setOf("sw.js", ".nojekyll", "CNAME") && "licenze" !in it.path }.sorted()
         val entries = files.joinToString(",") { file ->
             val hash = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }.take(12)
             "\"${file.relativeTo(docs).invariantSeparatorsPath}\":\"$hash\""

@@ -2,7 +2,7 @@
 
 App web per esercitarsi con la chitarra: lezioni brevi che ascoltano, vanno avanti da sole e si fermano solo sugli errori. Per ora contiene il primo livello, "Prime note": le corde a vuoto e le note naturali sulle corde 6 e 5.
 
-L'app è in `docs/`, che GitHub Pages pubblica così com'è. Audio e progressi restano sul telefono.
+L’app è su https://fretta.stratodev.org. È in `docs/`, che GitHub Pages pubblica così com’è; `docs/CNAME` contiene l’indirizzo. Audio e progressi restano sul telefono.
 
 | Cartella | Contiene |
 |---|---|
