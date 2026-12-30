@@ -6,7 +6,7 @@ Il sito è su https://fretta.stratodev.org e l’app su https://fretta.stratodev
 
 | Cartella | Contiene |
 |---|---|
-| `core/` | Kotlin: l'ascolto (`audio`, ripreso da Fretta e regolato su Chrome) e la lezione (`lesson`) |
+| `core/` | Kotlin: l'ascolto (`audio`, ripreso dall'app Android e regolato su Chrome) e la lezione (`lesson`) |
 | `docs/` | Il sito: una pagina in italiano e una in inglese |
 | `docs/app/` | Le schermate dell'app. `core/` e l'elenco dei file in `sw.js` sono generati |
 | `recordings/` | 14 registrazioni di chitarra con le note suonate, per i test |
