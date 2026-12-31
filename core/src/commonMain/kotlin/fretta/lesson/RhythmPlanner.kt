@@ -5,8 +5,8 @@ package fretta.lesson
  * Un giro non riuscito si ripete subito; dopo tre di fila si rallenta, se c'è un tempo più lento.
  */
 class RhythmPlanner(private val progress: Progress, private val today: Int, private val only: Skill? = null) {
-    private val beats = (if (only == null) Skill.rhythm else listOf(only)).flatMap { it.items }.filterIsInstance<Beat>()
-    private val played = ArrayList<Pair<Beat, Boolean>>()
+    private val beats = (if (only == null) Skill.rhythm else listOf(only)).flatMap { it.items }.filterIsInstance<Timed>()
+    private val played = ArrayList<Pair<Timed, Boolean>>()
 
     fun next(): Question {
         val last = played.lastOrNull()
@@ -28,16 +28,17 @@ class RhythmPlanner(private val progress: Progress, private val today: Int, priv
         }
     }
 
-    fun answered(beat: Beat, clean: Boolean) { played += beat to clean }
+    fun answered(beat: Timed, clean: Boolean) { played += beat to clean }
 
     /** Il primo tempo mai provato, se quello prima è riuscito l'ultima volta. */
-    private fun newIn(skill: Skill): Beat? {
+    private fun newIn(skill: Skill): Timed? {
         val index = skill.items.indexOfFirst { progress.of(it) == null }
         if (index < 0) return null
-        return (skill.items[index] as Beat).takeIf { index == 0 || progress.of(skill.items[index - 1])!!.answers.last().clean }
+        return (skill.items[index] as Timed).takeIf { index == 0 || progress.of(skill.items[index - 1])!!.answers.last().clean }
     }
 
-    private fun slower(beat: Beat): Beat? = beats.filter { it.perBeat == beat.perBeat && it.bpm < beat.bpm }.maxByOrNull { it.bpm }
+    /** Il gradino più facile della stessa abilità, che viene prima nell'elenco. */
+    private fun slower(beat: Timed): Timed? = beats.getOrNull(beats.indexOf(beat) - 1)?.takeIf { before -> Skill.entries.first { beat in it.items } == Skill.entries.first { before in it.items } }
 
     private companion object {
         const val MAX_FAILS = 3

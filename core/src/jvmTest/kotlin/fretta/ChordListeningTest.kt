@@ -34,7 +34,7 @@ class ChordListeningTest {
     }
 
     /** Tutti gli accordi delle progressioni. */
-    private val triads = Skill.chords.flatMap { it.items }.flatMap { (it as Progression).chords }.map { it.midis }.distinct()
+    private val triads = Skill.allItems.filterIsInstance<Progression>().flatMap { it.chords }.map { it.midis }.distinct()
 
     @Test
     fun `una triade giusta si riconosce, una con una nota sbagliata o mancante no`() {

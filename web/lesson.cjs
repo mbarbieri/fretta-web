@@ -48,6 +48,19 @@ function fakeMic() {
     };
 }
 
+/** Una corda tenuta che sale di [semitones]: un suono semplice, perché le registrazioni non hanno bending. */
+function bends() {
+    window.bendString = (midi, semitones) => {
+        const hz = 440 * 2 ** ((midi - 69) / 12), t = ctx.currentTime + 0.05;
+        for (let k = 1; k <= 6; k++) {
+            const o = new OscillatorNode(ctx, { frequency: hz * k }), g = new GainNode(ctx, { gain: 0 });
+            o.frequency.setValueAtTime(hz * k, t + 0.5); o.frequency.exponentialRampToValueAtTime(hz * k * 2 ** (semitones / 12), t + 0.9);
+            g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.03 / k, t + 0.005); g.gain.setTargetAtTime(0, t + 1.8, 0.05);
+            o.connect(g).connect(window.out); o.start(t); o.stop(t + 2.1);
+        }
+    };
+}
+
 (async () => {
     const { attacks } = await import("./attacks.mjs");
     const sources = attacks(path.join(root, "recordings/20261215-105550_semi_voice_recognition_open-strings.wav"));
@@ -59,7 +72,7 @@ function fakeMic() {
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    await page.addInitScript(fakeMic);
+    await page.addInitScript(fakeMic); await page.addInitScript(bends);
     await page.addInitScript((s) => {
         window.source = (midi) => ["20261215-105550_semi_voice_recognition_open-strings.wav", s.reduce((a, b) => (Math.abs(b.midi - midi) < Math.abs(a.midi - midi) ? b : a))];
         // La prova legge le stesse cose che riceve la pagina.
@@ -85,8 +98,11 @@ function fakeMic() {
     await shot("percorso");
     const only = process.argv.find((a) => a.startsWith("solo="))?.slice(5), saved = () => page.evaluate(() => localStorage.getItem("fretta-web.progressi"));
     const before = await saved();
+    if (only && !await page.isVisible(`[data-only=${only}]`)) await page.click(`details:has([data-only=${only}]) > summary`);
     await page.click(only ? `[data-only=${only}]` : "#start");
     const seen = new Set();
+    const phrases = {}, line = {};
+    let wrongAt = -1;
     let asked = 0, wrongDone = false, hintDone = false, unexpected = 0, n = 0, rounds = 0;
     const start = Date.now();
     for (;;) {
@@ -99,16 +115,20 @@ function fakeMic() {
             // Il secondo giro è in anticipo, il quarto salta due note.
             const early = rounds === 2 ? -0.09 : 0, skip = rounds === 4 ? [2, 5] : [];
             await page.waitForFunction((r) => window.clicks?.round === r, v.round);
-            await page.evaluate(({ v, early, skip }) => {
+            await page.evaluate(({ v, early, skip, rounds }) => {
+                const at = (beat) => clicks.frames[v.countIn] / 48000 + LATENCY + beat * 60 / v.item.bpm + early - 0.028;
+                if (v.item.form === "scale") return v.item.targets.forEach((x, i) => pluck(rounds === 3 && i === 5 ? x.midi + 1 : x.midi, 60 / v.item.bpm / v.item.perBeat - 0.01, at(i / v.item.perBeat)));
+                if (v.item.form === "changes") return v.item.bars.forEach((root, bar) => { const x = v.item.thirds.find((y) => y.root === root); if (!(rounds === 1 && bar === 2)) pluck(x.midi, 0.6, at(bar * 4)); pluck(57, 0.4, at(bar * 4 + 2)); });
+                if (v.item.form === "improvise") return Array.from({ length: v.beats }, (_, b) => { if (!v.item.rests.includes(Math.floor(b / 4)) || rounds === 1 && b === 13) pluck(b >= v.beats - 6 ? v.item.targets.find((x) => x.interval === 0).midi : v.item.targets[b % 3].midi, 0.6, at(b)); });
                 const per = v.item.perBeat, gap = 60 / v.item.bpm / per, midi = [64, 59, 55, 50, 45, 40][v.string - 1];
                 for (let i = 0; i < v.beats * per; i++) if (!skip.includes(i)) pluck(midi, Math.min(0.9, gap - 0.01), clicks.frames[v.countIn] / 48000 + LATENCY + i * gap + early - 0.028);
-            }, { v, early, skip });
+            }, { v, early, skip, rounds });
             await page.waitForTimeout(v.leadMs + 300); await shot(`giro-${rounds}-conto`);
             continue;
         }
         if (v.phase === "NO_CLICK") { console.log(`giro ${rounds}: clic non sentito`); continue; }
         if (v.phase === "PLAYING") { await page.waitForTimeout(1500); await shot(`giro-${rounds}-suona`); continue; }
-        if (v.phase === "ROUND") { console.log(`giro ${rounds}: ${v.item.id} corda ${v.string}`, v.clean, JSON.stringify(v.offsets)); await shot(`giro-${rounds}-fine`); continue; }
+        if (v.phase === "ROUND") { console.log(`giro ${rounds}: ${v.item.id} corda ${v.string}`, v.clean, JSON.stringify(v.offsets), v.item.form ? JSON.stringify([v.wrong, v.driftMs, v.improvised]) : ""); await shot(`giro-${rounds}-fine`); continue; }
         if (v.chord) {
             const open = [64, 59, 55, 50, 45, 40], notes = v.chord.dots.map((d) => open[d.string - 1] + d.fret);
             const strum = (midis) => page.evaluate((m) => m.forEach((midi, i) => pluck(midi, 0.9, ctx.currentTime + 0.02 + i * 0.012)), midis);
@@ -126,6 +146,37 @@ function fakeMic() {
                 if (![2, 3, 5].includes(asked)) unexpected++;
                 await page.waitForTimeout(1500); await strum(notes);
             }
+            continue;
+        }
+        if (v.run) {
+            const name = `${v.item.id}-${v.phase}`;
+            if (!seen.has(name) && (v.phase !== "ASKING" || v.run.step > 1)) { seen.add(name); await page.waitForTimeout(150); await shot(name); }
+            const play = (list, gap = 0.45) => page.evaluate(({ list, gap }) => list.forEach((m, i) => pluck(m, gap - 0.03, ctx.currentTime + 0.05 + i * gap)), { list, gap });
+            if (v.phase === "LISTEN") { asked++; phrases[JSON.stringify(v.run.targets)] ??= 0; continue; }
+            if (v.item.form === "phrase" && v.phase === "ASKING" && v.run.answer.length === 0) {
+                const key = JSON.stringify(v.run.targets), notes = v.run.targets.map((x) => x.midi);
+                // La prima frase si sbaglia una volta, sull'ultima nota.
+                await play(Object.keys(phrases).length === 1 && !phrases[key]++ ? [...notes.slice(0, -1), notes.at(-1) + 1] : notes, 0.6);
+            }
+            if (v.item.form === "line" && !line[v.answered] && (v.phase === "ASKING" || v.phase === "HINT")) {
+                line[v.answered] = 1; asked++;
+                const notes = v.item.targets.map((x) => x.midi);
+                // Il primo esercizio ha una nota sbagliata a metà; poi si riprende da lì.
+                if (v.answered === 0 && notes.length > 3) { wrongAt = 3; await play([...notes.slice(0, 3), notes[3] + 1]); } else await play(notes);
+            }
+            if (v.item.form === "line" && v.phase === "WRONG") {
+                if (v.run.step !== wrongAt) { unexpected++; console.log("errore non voluto:", v.item.id, "passo", v.run.step, "sentita", v.run.heard); }
+                await page.waitForTimeout(900);
+                await play(v.item.targets.slice(v.run.step).map((x) => x.midi));
+            }
+            if (v.item.form === "bend" && (v.phase === "ASKING" || v.phase === "WRONG")) {
+                asked++;
+                // La nota di prima deve essersi spenta, come sulla corda vera.
+                await page.waitForTimeout(v.run.step ? 2300 : 300);
+                await page.evaluate(({ v }) => bendString(v.run.step === 0 ? v.item.goal.midi : v.item.from.midi, v.run.step === 0 ? 0 : v.answered === 0 && v.phase === "ASKING" ? v.item.semitones - 0.6 : v.item.semitones), { v });
+                await page.waitForTimeout(700); await shot(`${v.item.id}-mentre-${v.run.step}`);
+            }
+            if (v.phase === "SKIPPED") { unexpected++; console.log("lasciato:", v.item.id); }
             continue;
         }
         const midi = v.item ? v.item.openMidi + v.item.frets[0] : 0;

@@ -19,9 +19,9 @@ class ClickTracker(private val config: PipelineConfig) {
     private var last: Int? = null
     private var delay: Int? = null
 
-    /** I clic del prossimo giro, con il campione in cui partono. Quelli del giro prima non si cercano più. */
-    fun schedule(starts: List<Int>) {
-        pending = ArrayDeque(starts.mapIndexed { i, start -> i to start })
+    /** I clic del prossimo giro, con il campione in cui partono. Quelli del giro prima non si cercano più. [indices] li numera, se alcuni battiti sono muti. */
+    fun schedule(starts: List<Int>, indices: List<Int> = starts.indices.toList()) {
+        pending = ArrayDeque(indices.zip(starts))
         val gap = starts.zipWithNext { a, b -> b - a }.minOrNull() ?: config.sampleRate
         reach = minOf(gap, samples(MAX_DELAY_MS)) - samples(MARGIN_MS)
         last = null

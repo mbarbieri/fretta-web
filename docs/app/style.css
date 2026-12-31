@@ -27,7 +27,11 @@ button:focus-visible, label:focus-within { outline: 3px solid var(--ink); outlin
 .level { background: var(--ink); color: #FFF; border-radius: 22px; padding: 14px 16px; display: flex; gap: 14px; align-items: center; font-size: 15px; }
 .level h2 { font-size: 24px; }
 .level p { color: #C9D3EA; }
-.level:not(:first-child) { margin-top: 14px; }
+details > * + * { margin-top: 12px; }
+summary { list-style: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+summary::-webkit-details-marker { display: none; }
+.turn { margin-left: auto; display: flex; transition: transform .15s; }
+details[open] .turn { transform: rotate(180deg); }
 .badge { width: 46px; height: 46px; border-radius: 15px; background: var(--yellow); color: var(--ink); display: grid; place-items: center; flex: none; }
 .skill { display: flex; gap: 14px; align-items: center; }
 .skill h3 { font: 700 18px/1.3 Figtree, system-ui, sans-serif; }
@@ -103,6 +107,41 @@ tr + tr td, thead + tbody td { border-top: 1px solid var(--line); }
 .legend svg { background: #22315C; border-radius: 9px; padding: 2px; flex: none; }
 .legend span { font-size: 14px; line-height: 1.15; color: var(--muted); max-width: 64px; }
 .legend b { display: block; color: var(--ink); font-size: 17px; }
+/* Sequenze, frasi, bending, giri con gli accordi */
+.ring { fill: none; stroke: none; }
+.now > .ring { stroke: #FFB938; stroke-width: 4; }
+.legend.many { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 14px; }
+.legend.many b { font-size: 16px; }
+.count { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.count i { display: block; height: 100%; background: var(--blue); }
+.tones { display: flex; justify-content: center; gap: 10px; }
+.tone { flex: 1; max-width: 96px; border-radius: 18px; border: 2px solid var(--line); background: var(--card); padding: 8px 4px; display: grid; justify-items: center; gap: 4px; }
+.tone.now { border-color: var(--blue); }
+.tone svg { background: #22315C; border-radius: 11px; }
+.tone b { font: 600 22px/1.1 Fredoka, system-ui, sans-serif; }
+.tools { margin-left: auto; flex: none; display: flex; gap: 8px; }
+.tools .try { margin: 0; }
+.phrase p { font-weight: 600; color: var(--muted); font-size: 15px; margin-bottom: 4px; }
+.phrase .chords span { min-height: 46px; }
+.phrase .bad { background: var(--bad); border: 2px dashed var(--bad-ink); color: var(--bad-ink); }
+.bending { display: grid; grid-template-columns: 116px 1fr; gap: 18px; align-items: center; }
+.bend { position: relative; height: 220px; border-radius: 22px; background: #22315C; overflow: hidden; }
+.bend .band { position: absolute; left: 0; right: 0; background: #8ADBA6; opacity: .85; }
+.bend b { position: absolute; left: 12px; transform: translateY(-50%); color: #FFF; font: 600 19px/1 Fredoka, system-ui, sans-serif; text-shadow: 0 0 4px #22315C, 0 0 4px #22315C; }
+.bend i { position: absolute; right: 10px; width: 46px; height: 10px; border-radius: 5px; background: #FFB938; border: 2px solid #FFF; transform: translateY(-50%); transition: top .06s linear; }
+.bend i[hidden] { display: none; }
+.beat.small { min-height: 92px; display: flex; align-items: center; justify-content: center; gap: 18px; padding: 8px 14px; }
+.beat.small b { font-size: 56px; min-width: 56px; }
+.beats .mute { background: none; border: 2px solid var(--line); }
+.beats .mute.on { background: #C9D3EA; border-color: #C9D3EA; }
+.bars-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.bars-grid span { border: 2px solid var(--line); border-radius: 12px; background: var(--card); padding: 7px 2px; text-align: center; font: 600 18px/1.2 Fredoka, system-ui, sans-serif; }
+.bars-grid .rest { background: none; border-style: dashed; color: var(--muted); }
+.bars-grid .on { background: var(--blue); border-color: var(--blue); color: #FFF; }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.checks li { display: flex; gap: 12px; align-items: center; background: var(--bad); color: var(--bad-ink); border-radius: 16px; padding: 12px 14px; font-weight: 600; }
+.checks li.ok { background: var(--good); color: var(--good-ink); }
+.checks svg { flex: none; }
 /* Il giro a tempo */
 .middle { justify-content: center; }
 .how { text-align: center; color: var(--muted); font-size: 19px; }

@@ -9,20 +9,9 @@ import fretta.audio.Segmenter
 import fretta.audio.StrumFinder
 import fretta.audio.TriadJudge
 import fretta.audio.WEB_CONFIG
-import fretta.lesson.Beat
-import fretta.lesson.Everywhere
-import fretta.lesson.Heard
-import fretta.lesson.Item
-import fretta.lesson.Lesson
-import fretta.lesson.LessonResult
-import fretta.lesson.Note
-import fretta.lesson.Progress
-import fretta.lesson.Progression
-import fretta.lesson.Round
-import fretta.lesson.Skill
-import fretta.lesson.Strum
-import fretta.lesson.Voicing
-import fretta.lesson.openMidi
+import fretta.music.A4_HZ
+import fretta.lesson.*
+import kotlin.math.log2
 
 /**
  * L'ascolto e la lezione insieme: un blocco di microfono alla volta, nel worker. Gli oggetti che restituisce sono semplici, per postMessage.
@@ -44,6 +33,9 @@ class LessonRunner(private val saved: String, private val today: Int, only: Stri
     /** Quanto il suono supera il rumore della stanza, in decibel. */
     var loudness = 0.0; private set
 
+    /** Durante un bending, di quanti semitoni si è sopra la nota di partenza; altrimenti NaN. */
+    var bent = Double.NaN; private set
+
     /** [frame] è il numero del primo campione, sull'orologio che suona i clic. Vero se la schermata cambia. */
     fun listen(block: FloatArray, frame: Double): Boolean {
         if (firstFrame < 0) firstFrame = frame
@@ -52,7 +44,10 @@ class LessonRunner(private val saved: String, private val today: Int, only: Stri
         val event = segmenter.process(sound)
         segmenter.weakOnsetHop?.let(lesson::weakOnset)
         loudness = segmenter.noiseFloorDb?.let { sound.levelDb - it } ?: 0.0
-        return lesson.onHop(event?.let { Heard(it.pitch.midi, it.onsetHop, it.struck, it.replacesLast) }, strum(block, sound.levelDb, sound.hop))
+        val hz = sound.pitch.f0Hz
+        val pitch = if (hz != null && loudness >= WEB_CONFIG.tunerLevelMarginDb && sound.pitch.confidence >= WEB_CONFIG.tunerMinConfidence) 69 + 12 * log2(hz / A4_HZ) else null
+        bent = (lesson.run as? BendRun)?.let { run -> pitch?.minus(run.bend.from.midi) } ?: Double.NaN
+        return lesson.onHop(event?.let { Heard(it.pitch.midi, it.onsetHop, it.struck, it.replacesLast) }, strum(block, sound.levelDb, sound.hop), pitch)
     }
 
     /** Un accordo suonato per intero, quando la lezione ne chiede uno. */
@@ -66,7 +61,9 @@ class LessonRunner(private val saved: String, private val today: Int, only: Stri
     fun schedule(round: Int, frames: DoubleArray) {
         if (round != lesson.roundNumber || firstFrame < 0) return
         val starts = frames.map { (it - firstFrame).toInt() }
-        clicks.schedule(starts)
+        val timed = lesson.question?.item as? Timed ?: return
+        val audible = starts.indices.filter { it < Round.COUNT_IN || timed.audible(it - Round.COUNT_IN) }
+        clicks.schedule(audible.map { starts[it] }, audible)
         lesson.clicksScheduled(starts.map { it.toDouble() / WEB_CONFIG.hopSamples })
     }
 
@@ -80,7 +77,10 @@ class LessonRunner(private val saved: String, private val today: Int, only: Stri
         lesson.restart()
     }
 
-    /** Lascia la progressione di accordi per un'altra volta. */
+    /** Fa risentire la frase da ripetere. */
+    fun again(): Boolean = lesson.again()
+
+    /** Lascia l'esercizio per un'altra volta. */
     fun skip(): Boolean = lesson.skip()
 
     fun save(): String = if (trial) saved else progress.save()
@@ -90,9 +90,11 @@ class LessonRunner(private val saved: String, private val today: Int, only: Stri
         o.phase = lesson.phase.name
         o.trial = trial
         o.answered = lesson.answered
+        o.inside = lesson.inside
         o.total = lesson.total
         o.wrongs = lesson.wrongs
         o.ms = lesson.lastMs
+        o.typicalMs = lesson.typicalMs
         lesson.question?.let { question ->
             o.kind = question.kind.name
             // Quando si cerca una nota ovunque, la pagina riceve la nota da suonare adesso.
@@ -120,15 +122,27 @@ class LessonRunner(private val saved: String, private val today: Int, only: Stri
                 }
             }
         }
-        if (lesson.question?.item is Beat) {
+        lesson.run?.let { o.run = view(it) }
+        (lesson.question?.item as? Timed)?.let { timed ->
             o.round = lesson.roundNumber
             o.leadMs = lesson.leadHops * 10
             o.string = lesson.roundString
             o.countIn = Round.COUNT_IN
-            o.beats = Round.BEATS
+            o.beats = timed.beats
+            o.audible = Array(timed.beats) { timed.audible(it) }
             lesson.roundResult?.let { result ->
                 o.offsets = result.offsets.toTypedArray()
                 o.windowMs = result.windowMs
+                o.wrong = result.wrong.toTypedArray()
+                o.driftMs = result.driftMs
+                result.improvised?.let { done ->
+                    val i = obj()
+                    i.notes = done.notes
+                    i.outside = done.outside
+                    i.resting = done.resting
+                    i.home = done.home
+                    o.improvised = i
+                }
                 o.clean = result.clean
                 o.early = result.early
                 o.late = result.late
@@ -148,8 +162,8 @@ class LessonRunner(private val saved: String, private val today: Int, only: Stri
             r.notes = s.notes
             r.cleanRounds = s.cleanRounds
             r.rounds = s.rounds
-            r.cleanProgressions = s.cleanProgressions
-            r.progressions = s.progressions
+            r.cleanExtras = s.cleanExtras
+            r.extras = s.extras
             r.result = view(s.result)
             r.previous = s.previous?.let(::view)
             s.improved?.let { improved ->
@@ -183,6 +197,7 @@ fun overview(saved: String, today: Int): dynamic {
         val s = obj()
         s.id = skill.name
         s.level = skill.level
+        s.after = skill.after?.name
         s.open = progress.open(skill)
         s.acquired = progress.acquired(skill)
         s.started = skill.items.any { progress.of(it) != null }
@@ -207,9 +222,35 @@ fun overview(saved: String, today: Int): dynamic {
 private fun view(item: Item): dynamic {
     val o = obj()
     o.id = item.id
-    if (item is Beat) {
+    if (item is Timed) {
         o.bpm = item.bpm
         o.perBeat = item.perBeat
+    }
+    // [form] dice alla pagina di che esercizio si tratta, e come chiamarlo.
+    when (item) {
+        is Quiet -> { o.form = "quiet"; o.quiet = item.form }
+        is TimedLine -> { o.form = "scale"; o.pattern = item.pattern; o.minor = item.targets.first().minor; o.root = item.targets.first().root; o.targets = item.targets.map(::view).toTypedArray() }
+        is Changes -> {
+            o.form = "changes"
+            o.bars = item.bars.toTypedArray()
+            o.thirds = item.bars.distinct().map { root ->
+                val spot = Changes.thirds.getValue(root)
+                view(Target(spot, root))
+            }.toTypedArray()
+        }
+        is Improvise -> { o.form = "improvise"; o.root = item.root; o.targets = item.notes.map { view(Target(it, item.root, true)) }.toTypedArray(); o.rests = item.rests.toTypedArray(); o.bars = Improvise.BARS }
+        is Line -> {
+            o.form = "line"
+            o.kind = item.kind.name
+            o.pattern = item.pattern
+            o.hidden = item.hidden
+            o.targets = item.targets.map(::view).toTypedArray()
+            o.lowFret = item.lowFret
+            o.highFret = item.highFret
+        }
+        is Phrase -> { o.form = "phrase"; o.length = item.length; o.jumps = item.jumps }
+        is Bend -> { o.form = "bend"; o.string = item.string; o.semitones = item.semitones; o.from = view(Target(item.from, item.from.midi % 12)); o.goal = view(Target(item.goal, item.from.midi % 12)) }
+        else -> {}
     }
     if (item is Everywhere) {
         o.everywhere = true
@@ -227,6 +268,40 @@ private fun view(item: Item): dynamic {
     o.note = item.pitchClass
     o.frets = item.frets.toTypedArray()
     o.openMidi = openMidi(item.string)
+    return o
+}
+
+private fun view(run: Run): dynamic {
+    val o = obj()
+    o.step = run.step
+    o.steps = run.steps
+    when (run) {
+        is LineRun -> o.heard = run.heard
+        is BendRun -> o.cents = run.cents
+        is PhraseRun -> {
+            o.targets = run.targets.map(::view).toTypedArray()
+            o.answer = run.answer.toTypedArray()
+            o.shown = run.shown
+            o.plays = run.plays
+            o.sounds = run.sounds.map { it.toTypedArray() }.toTypedArray()
+            o.leadMs = PhraseRun.LEAD_HOPS * 10
+            o.noteMs = PhraseRun.NOTE_HOPS * 10
+            o.gapMs = PhraseRun.GAP_HOPS * 10
+        }
+    }
+    return o
+}
+
+private fun view(target: Target): dynamic {
+    val o = obj()
+    o.string = target.spot.string
+    o.fret = target.spot.fret
+    o.note = target.spot.midi % 12
+    o.midi = target.spot.midi
+    o.interval = target.interval
+    o.root = target.root
+    o.minor = target.minor
+    o.legato = target.legato
     return o
 }
 
