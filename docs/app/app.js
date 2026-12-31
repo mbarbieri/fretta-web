@@ -44,20 +44,43 @@ const itemName = (item) => (item.chords ? t.itemChords(chordNames(item), item.lo
 const openName = (item) => t.notes[item.note] + (item.string === 6 ? ` ${t.lowE}` : item.string === 1 ? ` ${t.highE}` : "");
 const OPEN = [64, 59, 55, 50, 45, 40];
 
-/** Il manico fino al tasto 12, con la corda 1 in alto. dots: { string, fret, label, wrong }. names: che cosa si legge accanto alle corde. */
-function neck(string, dots, names = t.stringNames) {
+/**
+ * Colore e forma di ogni intervallo, per semitoni dalla tonica: qui e solo qui si decidono. Tinte chiare, perché il manico è scuro,
+ * e lontane dal rosso delle note sbagliate. Maggiore e minore hanno lo stesso segno e un'etichetta diversa.
+ */
+const ROOT = { color: "#8ADBA6", shape: "circle" }, THIRD = { color: "#FFC24D", shape: "triangle" }, FIFTH = { color: "#8CCBFF", shape: "square" };
+const INTERVALS = { 0: { ...ROOT, label: "1" }, 3: { ...THIRD, label: "♭3" }, 4: { ...THIRD, label: "3" }, 7: { ...FIFTH, label: "5" } };
+const SHAPES = {
+    circle: () => '<circle r="14.5"/>',
+    triangle: () => '<path d="M0 -17L17.5 13H-17.5Z"/>',
+    square: () => '<rect x="-13" y="-13" width="26" height="26" rx="3"/>',
+};
+
+/** Un segno sul manico: una nota da suonare, un intervallo se c'è [interval], o una nota sbagliata, bianca e tratteggiata di rosso. */
+function mark(x, y, { label, wrong, interval }) {
+    const { color, shape } = INTERVALS[interval] ?? ROOT, text = INTERVALS[interval]?.label ?? label;
+    return `<g transform="translate(${x} ${y})"><g fill="${wrong ? "#FFF" : color}" stroke="${wrong ? "#C8371B" : "#FFF"}" stroke-width="2.4" stroke-linejoin="round" ${wrong ? 'stroke-dasharray="4 3"' : ""}>${SHAPES[wrong ? "circle" : shape]()}</g><text y="${shape === "triangle" && !wrong ? 8 : 4.5}" text-anchor="middle" font-size="${interval === undefined ? 12.5 : 14}" font-weight="700" fill="${wrong ? "#9C2710" : "#17233F"}">${text}</text></g>`;
+}
+
+/** Il manico fino al tasto 12, con la corda 1 in alto. dots: { string, fret, label, wrong, interval }. names: che cosa si legge accanto alle corde. zone: [primo, ultimo] tasto, se si suona solo lì. */
+function neck(string, dots, names = t.stringNames, zone = null) {
     const left = 34, top = 8, row = 30, fret = 23.2, nut = left + 24;
     const y = (s) => top + 15 + (s - 1) * row, x = (f) => (f === 0 ? left + 12 : nut + (f - 0.5) * fret);
     let s = `<rect x="${left}" y="${top}" width="${24 + 12 * fret + 4}" height="${6 * row}" rx="16" fill="#22315C"/>`;
     const marked = [string].flat();
-    for (const n of marked) if (n) s += `<rect x="${left}" y="${y(n) - 15}" width="${24 + 12 * fret + 4}" height="30" fill="#FFF" fill-opacity=".16"/>`;
+    for (const n of zone ? [] : marked) if (n) s += `<rect x="${left}" y="${y(n) - 15}" width="${24 + 12 * fret + 4}" height="30" fill="#FFF" fill-opacity=".16"/>`;
+    if (zone) {
+        // La parte che serve è chiara e bordata di giallo; il resto del manico resta scuro.
+        const from = zone[0] === 0 ? left + 2 : x(zone[0]) - fret / 2, to = x(zone[1]) + fret / 2;
+        s += `<rect x="${from}" y="${y(Math.min(...marked)) - 15}" width="${to - from}" height="${30 * marked.length}" rx="8" fill="#FFF" fill-opacity=".24" stroke="#FFB938" stroke-width="3"/>`;
+    }
     for (let f = 0; f < 12; f++) s += `<path d="M${nut + f * fret} ${top}v${6 * row}" stroke="#8C9CCB" stroke-width="${f === 0 ? 5 : 1.6}"/>`;
     for (let n = 1; n <= 6; n++) {
         s += `<path d="M${left} ${y(n)}h${24 + 12 * fret + 4}" stroke="#C9D3EA" stroke-width="${1 + n * 0.45}"/>`;
         s += `<text x="${left - 8}" y="${y(n) + 5}" text-anchor="end" font-size="14" ${marked.includes(n) ? 'font-weight="700" fill="#17233F"' : 'fill="#55607A"'}>${names[n - 1]}</text>`;
     }
     for (const f of [0, 3, 5, 7, 9, 12]) s += `<text x="${x(f)}" y="${top + 6 * row + 18}" text-anchor="middle" font-size="14" font-weight="600" fill="#55607A">${f}</text>`;
-    for (const d of dots) s += `<circle cx="${x(d.fret)}" cy="${y(d.string)}" r="14.5" fill="${d.wrong ? "#FF8A70" : "#8ADBA6"}" stroke="#FFF" stroke-width="2.4" ${d.wrong ? 'stroke-dasharray="4 3"' : ""}/><text x="${x(d.fret)}" y="${y(d.string) + 4.5}" text-anchor="middle" font-size="12.5" font-weight="700" fill="#17233F">${d.label}</text>`;
+    for (const d of dots) s += mark(x(d.fret), y(d.string), d);
     return `<svg class="neck" viewBox="0 0 346 212" aria-hidden="true">${s}</svg>`;
 }
 
@@ -329,14 +352,16 @@ const SCREENS = {
 // ---------- Accordi ----------
 
 const chordName = (c) => t.chord(t.notes[c.root], c.minor);
-const chordDots = (c) => c.dots.map((d) => ({ ...d, label: t.notes[d.note] }));
+const chordDots = (c) => c.dots.map((d) => ({ ...d, interval: (d.note - c.root + 12) % 12 }));
+/** Sotto il manico, che cosa vuol dire ogni segno e che nota è. */
+const legend = (c) => `<div class="legend">${chordDots(c).sort((a, b) => a.interval - b.interval).map((d) => `<div><svg aria-hidden="true" width="34" height="34" viewBox="-20 -20 40 40">${mark(0, 0, d)}</svg><span><b>${t.notes[d.note]}</b>${t.intervals[d.interval]}</span></div>`).join("")}</div>`;
 
 /** I quattro accordi in fila, così si vede già quello che viene dopo; poi il nome grande di quello da suonare. */
 const chord = (view, dots, text) => `
     <main class="body"><p class="kind">${view.trial ? t.trialKind : t.kinds[view.kind]}</p>
         <div class="chords">${view.item.chords.map((c, i) => `<span class="${i < view.step ? "done" : i === view.step ? "now" : ""}">${t.chordShort(t.notes[c.root], c.minor)}</span>`).join("")}</div>
         <h1 class="chord" data-say>${chordName(view.chord)}</h1><p class="where">${t.askChord(view.item.lowest, view.item.lowFret, view.item.highFret)}</p>
-        ${neck([0, 1, 2].map((i) => view.item.lowest - i), dots)}${text ? `<p class="explain">${text}</p>` : ""}</main>`;
+        ${neck([0, 1, 2].map((i) => view.item.lowest - i), dots, t.stringNames, [view.item.lowFret, view.item.highFret])}${dots.length ? legend(view.chord) : ""}${text ? `<p class="explain">${text}</p>` : ""}</main>`;
 const chordFoot = (text) => `<footer class="foot">${WAVE}<span>${text}</span><button class="try" id="skip">${t.skip}</button></footer>`;
 
 function chordWrong(view) {
@@ -348,7 +373,7 @@ function chordWrong(view) {
         : one ? [t.chordString(one.string, t.gap(one.gap).replace(/^./, (c) => c.toLowerCase())), ""]
         : view.heardChord ? [t.chordHeard(chordName(view.heardChord)), ""] : [t.chordOther, ""];
     const dot = one && !view.missing ? view.chord.dots.filter((d) => d.string === one.string).map((d) => ({ string: d.string, fret: d.fret + one.gap, label: t.notes[(d.note + one.gap + 12) % 12], wrong: true })) : [];
-    return chord(view, [...chordDots(view.chord), ...dot], `<b class="heard" data-say>${heading}</b>${detail || t.chordHint}`) + chordFoot(t.playToGoOn(chordName(view.chord)));
+    return chord(view, [...chordDots(view.chord), ...dot], `<b class="heard" data-say>${heading}</b>${detail}`) + chordFoot(t.playToGoOn(chordName(view.chord)));
 }
 
 const CHORD_SCREENS = {

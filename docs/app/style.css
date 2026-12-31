@@ -98,6 +98,11 @@ tr + tr td, thead + tbody td { border-top: 1px solid var(--line); }
 .chord { font-size: min(64px, 15vw); text-align: center; }
 .where { text-align: center; color: var(--muted); font-weight: 600; margin-top: -12px; }
 .heard { display: block; color: var(--bad-ink); font: 600 23px/1.3 Fredoka, system-ui, sans-serif; }
+.legend { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 6px; }
+.legend div { display: flex; align-items: center; gap: 7px; }
+.legend svg { background: #22315C; border-radius: 9px; padding: 2px; flex: none; }
+.legend span { font-size: 14px; line-height: 1.15; color: var(--muted); max-width: 64px; }
+.legend b { display: block; color: var(--ink); font-size: 17px; }
 /* Il giro a tempo */
 .middle { justify-content: center; }
 .how { text-align: center; color: var(--muted); font-size: 19px; }
