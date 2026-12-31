@@ -15,10 +15,16 @@ enum class Skill(val level: Int, val items: List<Item>, val after: Skill?) {
     STRING_5(1, naturals(5), STRING_6),
     BEATS(2, listOf(60, 80, 100, 120).map { Beat(it, 1) }, OPEN_STRINGS),
     HALF_BEATS(2, listOf(50, 60, 70, 80).map { Beat(it, 2) }, BEATS),
+    NATURALS_4_3(3, naturals(4) + naturals(3), STRING_5),
+    NATURALS_2_1(3, naturals(2) + naturals(1), NATURALS_4_3),
+    EVERYWHERE(3, listOf(0, 7, 2, 9, 4, 11, 5).map(::Everywhere), NATURALS_2_1),
+    SHARPS_6_5(3, sharps(6) + sharps(5), EVERYWHERE),
+    SHARPS_4_3(3, sharps(4) + sharps(3), SHARPS_6_5),
+    SHARPS_2_1(3, sharps(2) + sharps(1), SHARPS_4_3),
     ;
 
     companion object {
-        val notes = entries.filter { it.level == 1 }
+        val notes = entries.filter { it.level != 2 }
         val rhythm = entries.filter { it.level == 2 }
         val allItems = entries.flatMap { it.items }
     }
@@ -31,7 +37,7 @@ sealed interface Item {
 }
 
 /**
- * Una nota da trovare: una corda a vuoto, o una nota naturale su una corda.
+ * Una nota da trovare: una corda a vuoto, o una nota su una corda.
  * Una nota vale in tutti i punti della corda fino al tasto 12: il Mi sulla corda 6 è a vuoto e al 12.
  */
 data class Note(val string: Int, private val note: Int?) : Item {
@@ -50,6 +56,12 @@ data class Note(val string: Int, private val note: Int?) : Item {
     fun accepts(midi: Int) = midi in midis || midi - 12 in midis
 }
 
+/** La stessa nota su tutte le corde, una dopo l'altra, dalla 6 alla 1. */
+data class Everywhere(val note: Int) : Item {
+    override val id get() = "o-$note"
+    val steps get() = (6 downTo 1).map { Note(it, note) }
+}
+
 /** Un giro a tempo: [perBeat] note per battito, a [bpm] battiti al minuto. */
 data class Beat(val bpm: Int, val perBeat: Int) : Item {
     override val id get() = "t$perBeat-$bpm"
@@ -62,5 +74,9 @@ data class Beat(val bpm: Int, val perBeat: Int) : Item {
     val windowMs get() = (noteHops * 10 * 0.1).toInt().coerceIn(40, 60)
 }
 
+private val NATURALS = setOf(0, 2, 4, 5, 7, 9, 11)
+
 /** Dal tasto 1 al 12, così si comincia dal fondo del manico. */
-private fun naturals(string: Int) = (1..12).map { (openMidi(string) + it) % 12 }.filter { it in setOf(0, 2, 4, 5, 7, 9, 11) }.map { Note(string, it) }
+private fun naturals(string: Int) = (1..12).map { (openMidi(string) + it) % 12 }.filter { it in NATURALS }.map { Note(string, it) }
+
+private fun sharps(string: Int) = (1..12).map { (openMidi(string) + it) % 12 }.filter { it !in NATURALS }.map { Note(string, it) }

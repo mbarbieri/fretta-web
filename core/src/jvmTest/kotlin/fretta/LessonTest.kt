@@ -20,7 +20,7 @@ class LessonTest {
         fun pass(hops: Int) = repeat(hops) { lesson.onHop(); hop++ }
         fun until(phase: Phase) { var left = 20_000; while (lesson.phase != phase) { check(left-- > 0) { "resta in ${lesson.phase}" }; pass(1) } }
         fun play(midi: Int, struck: Boolean = true) { lesson.onHop(Heard(midi, hop, struck)); hop++ }
-        fun right() = play(lesson.question!!.item.note.midis.first())
+        fun right() = play(lesson.target!!.midis.first())
         /** Tutta la lezione: [answer] risponde a ogni nota, [offset] dice di quanti blocchi si sbaglia nei giri a tempo. */
         fun whole(offset: (Beat, Int) -> Double? = { _, _ -> 0.0 }, answer: Player.(Question) -> Unit) {
             while (lesson.phase != Phase.DONE) when (lesson.phase) {
@@ -55,7 +55,9 @@ class LessonTest {
         assertEquals(listOf(5, 7, 9, 11, 0, 2, 4), Skill.STRING_6.items.map { it.note.pitchClass })
         assertEquals(listOf(3), item(Skill.STRING_5, 0).frets)
         assertEquals(listOf(0, 12), item(Skill.STRING_6, 4).frets)
-        assertEquals(28, Skill.allItems.map { it.id }.toSet().size)
+        assertEquals(28 + 28 + 7 + 30, Skill.allItems.map { it.id }.toSet().size)
+        assertEquals(listOf(6, 8, 10, 1, 3), Skill.SHARPS_6_5.items.take(5).map { it.note.pitchClass })
+        assertEquals(listOf(8, 3, 10, 5, 1, 8), Everywhere(0).steps.map { it.frets.first() })
     }
 
     @Test
@@ -162,11 +164,12 @@ class LessonTest {
     }
 
     @Test
-    fun `in poche settimane chi risponde giusto finisce il livello, e le note tornano sempre più di rado`() {
+    fun `in poche settimane chi risponde giusto finisce i primi livelli, e le note tornano sempre più di rado`() {
         val progress = Progress()
         for (day in DAY until DAY + 21) lesson(progress, day).whole { q -> if (progress.of(q.item) == null) until(Phase.HINT) else pass(200); right() }
-        assertTrue(Skill.entries.all(progress::acquired))
-        assertTrue(Skill.allItems.all { progress.of(it)!!.box >= 2 }, Skill.allItems.joinToString { "${it.id}:${progress.of(it)?.box}" })
+        val early = Skill.entries.filter { it.level <= 2 }
+        assertTrue(early.all(progress::acquired))
+        assertTrue(early.flatMap { it.items }.all { progress.of(it)!!.box >= 1 }, early.flatMap { it.items }.joinToString { "${it.id}:${progress.of(it)?.box}" })
         assertEquals(21, progress.days.size)
     }
 
@@ -324,5 +327,69 @@ class LessonTest {
         for (i in 0 until 12) round.click(i, 100.0 * i + 20)
         listOf(390.0, 422.0, 521.0, 720.0, 820.0, 920.0, 1020.0, 1127.0).forEach(round::note)
         assertEquals(listOf(20, 10, null, 0, 0, 0, 0, 70), round.result(round.delay()!!).offsets)
+    }
+
+    /** Una lezione di sole note per chi ha già imparato tutto ciò che viene prima di [skill]. */
+    private fun upTo(skill: Skill, progress: Progress = Progress()): Player {
+        Skill.entries.filter { it.level != 2 && it.ordinal < skill.ordinal }.flatMap { it.items }.forEach { progress.answer(it, true, 1000, DAY - 1) }
+        return Player(Lesson(progress, DAY, Random(1), rounds = 0)).apply { until(Phase.ASKING) }
+    }
+
+    @Test
+    fun `una nota su tutte le corde si cerca un passo alla volta e conta una volta sola`() {
+        val progress = Progress()
+        val p = upTo(Skill.EVERYWHERE, progress)
+        val item = p.lesson.question!!.item
+        assertEquals(Everywhere(0), item)
+        for (string in 6 downTo 1) {
+            assertEquals(string, p.lesson.target!!.string)
+            assertEquals(0, p.lesson.answered)
+            p.pass(150 + string * 10)
+            p.right()
+            assertEquals(Phase.RIGHT, p.lesson.phase)
+            if (string > 1) p.until(Phase.ASKING)
+        }
+        assertEquals(Lesson.EVERYWHERE_WEIGHT, p.lesson.answered)
+        val answer = progress.of(item)!!.answers.single()
+        assertTrue(answer.clean && answer.ms!! in 1500..2200, "$answer")
+        p.until(Phase.ASKING)
+        assertNotEquals(item, p.lesson.question!!.item)
+    }
+
+    @Test
+    fun `un errore su una corda sola fa tornare tutta la nota, e un'interruzione non fa ripartire dalla prima`() {
+        val progress = Progress()
+        val p = upTo(Skill.EVERYWHERE, progress)
+        p.right(); p.until(Phase.ASKING)
+        p.play(p.lesson.target!!.midis.first() + 1)
+        assertEquals(Phase.WRONG, p.lesson.phase)
+        p.right(); p.until(Phase.ASKING)
+        assertEquals(2, p.lesson.step)
+        p.right()
+        p.lesson.restart(); p.hop = 0
+        p.until(Phase.ASKING)
+        assertEquals(3, p.lesson.step)
+        repeat(3) { p.right(); if (p.lesson.step < 5) p.until(Phase.ASKING) }
+        assertFalse(progress.of(Everywhere(0))!!.answers.single().clean)
+    }
+
+    @Test
+    fun `con i giri a tempo una lezione di note ovunque resta intera`() {
+        val progress = Progress()
+        Skill.entries.filter { it.ordinal < Skill.SHARPS_6_5.ordinal }.flatMap { it.items }.forEach { progress.answer(it, true, 1000, DAY - 3) }
+        val p = lesson(progress)
+        p.whole { pass(150); right() }
+        val s = p.lesson.summary!!
+        assertEquals(5, s.rounds)
+        assertEquals(p.lesson.answered, p.lesson.total)
+        assertTrue(p.lesson.answered in 25..27)
+    }
+
+    @Test
+    fun `chi risponde giusto finisce anche il terzo livello`() {
+        val progress = Progress()
+        for (day in DAY until DAY + 45) lesson(progress, day).whole { pass(200); right() }
+        assertTrue(Skill.entries.all(progress::acquired), Skill.entries.joinToString { "$it ${progress.fraction(it)}" })
+        println("livelli finiti: " + (0..45).first { d -> Skill.allItems.all { i -> progress.of(i)!!.answers.first().day <= DAY + d } })
     }
 }

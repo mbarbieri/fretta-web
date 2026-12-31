@@ -14,7 +14,7 @@ data class Question(val item: Item, val kind: Kind)
 class Planner(private val progress: Progress, private val today: Int, private val random: Random) {
     private class Seen(var count: Int, var last: Int, var again: Int?)
 
-    private val seen = HashMap<Note, Seen>()
+    private val seen = HashMap<Item, Seen>()
     private var index = 0
     private var lastNew = -NEW_GAP
     private var hard = 0
@@ -23,12 +23,12 @@ class Planner(private val progress: Progress, private val today: Int, private va
         val previous = seen.entries.maxByOrNull { it.value.last }?.key
         val again = seen.filter { (item, s) -> item != previous && s.again.let { it != null && it <= index } }.minByOrNull { it.value.again!! }?.key
         val known = notes.filter { progress.of(it) != null }
-        val due = known.filter { it !in seen && progress.of(it)!!.due <= today }.shuffled(random)
-            .minByOrNull { progress.of(it)!!.let { r -> r.box * 100_000 - (r.typicalMs() ?: 0) } }
+        val waiting = known.filter { it !in seen && progress.of(it)!!.due <= today }
+        val due = waiting.shuffled(random).minByOrNull { progress.of(it)!!.let { r -> r.box * 100_000 - (r.typicalMs() ?: 0) } }
         val new = newItem()
         val question = when {
             again != null -> Question(again, Kind.PRACTICE)
-            new != null && (index - lastNew >= NEW_GAP || due == null && known.all { it in seen }) && known.size - seen.size < REVIEWS_FIRST -> Question(new, Kind.NEW)
+            new != null && (index - lastNew >= NEW_GAP || due == null && known.all { it in seen }) && waiting.size < REVIEWS_FIRST -> Question(new, Kind.NEW)
             due != null -> Question(due, Kind.REVIEW)
             new != null && known.none { it != previous } -> Question(new, Kind.NEW)
             else -> {
@@ -44,7 +44,7 @@ class Planner(private val progress: Progress, private val today: Int, private va
 
     /** Da chiamare dopo ogni risposta. Quella sbagliata torna dopo due domande, quella nuova e giusta dopo quattro. */
     fun answered(question: Question, clean: Boolean) {
-        val s = seen.getOrPut(question.item as Note) { Seen(0, index, null) }
+        val s = seen.getOrPut(question.item) { Seen(0, index, null) }
         s.count++
         s.last = index
         s.again = when {
@@ -56,13 +56,13 @@ class Planner(private val progress: Progress, private val today: Int, private va
         index++
     }
 
-    private fun newItem(): Note? {
+    private fun newItem(): Item? {
         if (hard >= MAX_HARD || notes.count { progress.of(it)?.answers?.firstOrNull()?.day == today } >= MAX_NEW) return null
-        return Skill.notes.filter(progress::open).flatMap { it.items }.firstOrNull { progress.of(it) == null } as Note?
+        return Skill.notes.filter(progress::open).flatMap { it.items }.firstOrNull { progress.of(it) == null }
     }
 
     private companion object {
-        val notes = Skill.notes.flatMap { it.items }.filterIsInstance<Note>()
+        val notes = Skill.notes.flatMap { it.items }
         const val NEW_GAP = 3
         /** In una lezione, quante note nuove davvero nuove e quante in tutto. */
         const val MAX_HARD = 4

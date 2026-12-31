@@ -37,7 +37,7 @@ const ICONS = {
     again: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/>',
 };
 const seconds = (ms) => t.seconds(Math.max(0.1, ms / 1000));
-const itemName = (item) => (item.bpm ? t.itemBeat(item.perBeat, item.bpm) : item.open ? t.itemOpen(openName(item)) : t.itemName(t.notes[item.note], item.string));
+const itemName = (item) => (item.bpm ? t.itemBeat(item.perBeat, item.bpm) : item.everywhere ? t.itemEverywhere(t.notes[item.note]) : item.open ? t.itemOpen(openName(item)) : t.itemName(t.notes[item.note], item.string));
 /** I due Mi a vuoto hanno bisogno di un nome diverso. */
 const openName = (item) => t.notes[item.note] + (item.string === 6 ? ` ${t.lowE}` : item.string === 1 ? ` ${t.highE}` : "");
 const OPEN = [64, 59, 55, 50, 45, 40];
@@ -95,7 +95,7 @@ function path(data) {
         const status = !s.open ? t.lockedAfter[s.id] : !s.started ? t.nextNew : s.acquired || s.due <= today() ? t.reviewIn(s.due - today()) : t.inProgress;
         return `<div class="card skill ${s.open ? "" : "locked"} ${s === next ? "current" : ""}"><span class="badge">${icon(s.level === 2 ? ICONS.metronome : s.id === "OPEN_STRINGS" ? ICONS.fork : ICONS.grid)}</span><div><h3>${t.skills[s.id]}</h3><p>${status}</p>${bars(s.fraction)}</div></div>`;
     }).join("");
-    return level(1, ICONS.note) + cards(1) + level(2, ICONS.metronome) + cards(2) + level(3, ICONS.grid) + `<p class="muted">${t.later}</p>`;
+    return level(1, ICONS.note) + cards(1) + level(2, ICONS.metronome) + cards(2) + level(3, ICONS.grid) + cards(3) + level(4, ICONS.path) + `<p class="muted">${t.later}</p>`;
 }
 
 function progress(data) {
@@ -105,14 +105,14 @@ function progress(data) {
     const month = Array.from({ length: count }, (_, i) => played.has(dayOf(first) + i));
     const lessons = data.lessons.filter((l) => l.score !== null && l.score !== undefined).slice(-8).reverse();
     const weak = data.skills.flatMap((s) => s.items).filter((i) => i.weak);
-    const timed = data.skills.filter((s) => s.level === 1 && s.id !== "OPEN_STRINGS" && s.items.some((i) => i.ms));
+    const timed = Object.entries(Object.groupBy(data.skills.flatMap((s) => s.items).filter((i) => i.ms && !i.open && !i.bpm), (i) => (i.everywhere ? "0" : i.string))).reverse();
     const beats = data.skills.filter((s) => s.level === 2 && s.items.some((i) => i.ms));
     return `
         <section class="card"><h2>${t.daysTitle(month.filter(Boolean).length)}</h2><p class="muted">${t.month(now)}</p>
             <div class="calendar" aria-hidden="true">${month.map((on, i) => `<span class="${on ? "on" : ""}">${i + 1}</span>`).join("")}</div></section>
         <section class="card"><h2>${t.abilities}</h2>${data.skills.map((s) => `<div class="ability"><b>${t.skills[s.id]}</b><span>${!s.started ? t.notStarted : s.due <= today() ? t.reviewToday : s.acquired ? t.acquired : t.inProgress.toLowerCase()}</span><div class="meter"><i style="width:${s.fraction * 100}%"></i></div></div>`).join("")}</section>
         <section class="card"><h2>${t.timesTitle}</h2><p class="muted">${timed.length ? t.timesText : t.timesEmpty}</p>
-            ${timed.map((s) => `<h3 class="muted" style="font-size:16px;margin-top:12px">${t.stringTitle(s.items[0].string)}</h3><div class="times">${s.items.filter((i) => i.ms).map((i) => `<div><b>${t.notes[i.note]}</b>${seconds(i.ms)}${i.firstMs ? `<br><span class="muted">${t.before(seconds(i.firstMs))}</span>` : ""}</div>`).join("")}</div>`).join("")}</section>
+            ${timed.map(([string, items]) => `<h3 class="muted" style="font-size:16px;margin-top:12px">${string === "0" ? t.skills.EVERYWHERE : t.stringTitle(string)}</h3><div class="times">${items.map((i) => `<div><b>${t.notes[i.note]}</b>${seconds(i.ms)}${i.firstMs ? `<br><span class="muted">${t.before(seconds(i.firstMs))}</span>` : ""}</div>`).join("")}</div>`).join("")}</section>
         ${beats.length ? `<section class="card"><h2>${t.beatsTitle}</h2><p class="muted">${t.beatsText}</p>${beats.map((s) => `<h3 class="muted" style="font-size:16px;margin-top:12px">${t.skills[s.id]}</h3><div class="times">${s.items.filter((i) => i.ms).map((i) => `<div><b>${i.bpm}</b>${t.milliseconds(i.ms)}</div>`).join("")}</div>`).join("")}</section>` : ""}
         ${lessons.length ? `<section class="card"><h2>${t.lessonsTitle}</h2><table><thead><tr><th></th><th>${t.score}</th><th>${t.time}</th></tr></thead><tbody>${lessons.map((l) => `<tr><td>${t.date(dateOf(l.day))}</td><td>${l.score}</td><td>${l.ms ? seconds(l.ms) : ""}</td></tr>`).join("")}</tbody></table></section>` : ""}
         ${weak.length ? `<section class="card"><h2>${t.calmTitle}</h2><p class="muted">${weak.map(itemName).map((name, i) => (i ? name.replace(/^(Il|Una|Due|One|Two) /, (word) => word.toLowerCase()) : name)).join(", ")}</p></section>` : ""}`;
@@ -287,16 +287,20 @@ function show({ view, saved }) {
 
 const WAVE = `<span class="wave" aria-hidden="true">${[0.35, 0.6, 1, 0.7, 0.85, 0.5, 0.65].map((k) => `<i style="--k:${k}"></i>`).join("")}</span>`;
 const foot = (text) => `<footer class="foot">${WAVE}<span>${text}</span></footer>`;
-const label = (item) => t.notes[item.note];
+/** Le note tra due naturali hanno due nomi: la domanda ne sceglie uno, e la lezione usa quello. */
+const names = () => (lesson?.view?.flat ? t.flats : t.notes);
+const label = (item) => names()[item.note];
 const dotsOf = (item) => item.frets.map((fret) => ({ string: item.string, fret, label: label(item) }));
+const twoNames = (item) => (t.notes[item.note] === t.flats[item.note] ? "" : t.sameNote(t.notes[item.note], t.flats[item.note]));
+const found = (view) => (view.steps ?? []).slice(0, view.step).flatMap(dotsOf);
 const title = ({ item }) => (item.open ? t.askOpen : t.askString(item.string));
 const bigNote = ({ item }) => `<div class="note" data-say>${label(item)}${item.open && (item.string === 6 || item.string === 1) ? `<small>${item.string === 6 ? t.lowE : t.highE}</small>` : ""}</div>`;
-const where = (item) => (item.open ? t.hintOpen(openName(item), item.string) : t.hintFret(label(item), item.string, item.frets));
+const where = (item) => (item.open ? t.hintOpen(openName(item), item.string) : t.hintFret(label(item), item.string, item.frets) + twoNames(item));
 
 // Finché si cerca una corda a vuoto, accanto alle corde ci sono i numeri: i nomi sarebbero la risposta.
 const question = (view, dots, text = "") => `
-    <main class="body"><p class="kind">${t.kinds[view.kind]}</p><h1 class="ask" data-say>${title(view)}</h1>${bigNote(view)}
-        ${view.item.open && !dots.length ? neck(0, [], [1, 2, 3, 4, 5, 6]) : neck(view.item.string, dots)}${text ? `<p class="explain">${text}</p>` : ""}</main>`;
+    <main class="body"><p class="kind">${t.kinds[view.kind]}${view.steps ? `. ${t.askEverywhere(view.step + 1, view.steps.length)}` : ""}</p><h1 class="ask" data-say>${title(view)}</h1>${bigNote(view)}
+        ${view.item.open && !dots.length ? neck(0, [], [1, 2, 3, 4, 5, 6]) : neck(view.item.string, [...found(view), ...dots])}${text ? `<p class="explain">${text}</p>` : ""}</main>`;
 
 const SCREENS = {
     SILENCE: () => `<main class="body center"><img src="geco.svg" alt="" width="220" height="220"><h1 data-say>${t.quietTitle}</h1><p>${t.quietText}</p></main><footer class="foot"><span>${t.quietFoot}</span></footer>`,
@@ -347,7 +351,7 @@ function chart({ offsets, windowMs }) {
 
 function wrong(view) {
     const { item, heard, gap } = view;
-    const heardNote = t.notes[heard % 12];
+    const heardNote = names()[heard % 12];
     let heading, detail = "", dot = null;
     if (item.open) {
         const string = OPEN.indexOf(heard) + 1;

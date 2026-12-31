@@ -1,6 +1,6 @@
 # fretta-web
 
-App web per esercitarsi con la chitarra: lezioni brevi che ascoltano, vanno avanti da sole e si fermano solo sugli errori. Per ora contiene due livelli: "Prime note", le corde a vuoto e le note naturali sulle corde 6 e 5, e "A tempo", una o due note per clic del metronomo.
+App web per esercitarsi con la chitarra: lezioni brevi che ascoltano, vanno avanti da sole e si fermano solo sugli errori. Per ora contiene tre livelli: "Prime note", le corde a vuoto e le note naturali sulle corde 6 e 5; "A tempo", una o due note per clic del metronomo; "Tutta la tastiera", le altre corde, la stessa nota su ogni corda, diesis e bemolli.
 
 Il sito è su https://fretta.stratodev.org e l’app su https://fretta.stratodev.org/app/. GitHub Pages pubblica `docs/` così com’è; `docs/CNAME` contiene l’indirizzo. Audio e progressi restano sul telefono.
 
@@ -27,6 +27,8 @@ node web/lesson.cjs <cartella immagini> [en-GB] [ritmo | muto]   # una lezione i
 - Una nota nuova si chiede prima di mostrarla: chi la sa già passa avanti, agli altri la lezione la mostra dopo 6 secondi.
 - Una nota torna dopo 1, 3, 7, 14 e 30 giorni. Un errore la riporta al giorno dopo, e una risposta giusta oltre i 6 secondi anche.
 - Il punteggio vale solo per le note sulla tastiera già incontrate: 100 punti entro 2 secondi, 50 dai 10 in su, 0 se non è giusta al primo colpo.
+- La stessa nota su ogni corda è una domanda in sei passi: riesce se riescono tutti, e il suo tempo è quello tipico di un passo. L'ascolto non distingue le corde, quindi si fida.
+- Un diesis e il suo bemolle sono la stessa cosa da imparare: la domanda sceglie a caso uno dei due nomi.
 - I progressi salvati usano gli `id` di `Item`: non vanno cambiati.
 
 ## Regole dei giri a tempo

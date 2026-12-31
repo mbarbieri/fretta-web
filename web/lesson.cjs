@@ -1,5 +1,5 @@
 // Fa una lezione intera in Chromium: una chitarra registrata risponde a ogni domanda, come farebbe una persona.
-// Uso: node web/lesson.cjs <cartella per le immagini> [lingua] [ritmo | muto]. Con «ritmo» le corde a vuoto sono già acquisite e ci sono i giri a tempo; con «muto» il microfono non sente i clic.
+// Uso: node web/lesson.cjs <cartella per le immagini> [lingua] [ritmo | muto | tastiera | diesis]. Con «ritmo» le corde a vuoto sono già acquisite e ci sono i giri a tempo; con «muto» il microfono non sente i clic. Con «tastiera» e «diesis» si arriva alle parti del terzo livello.
 const { chromium } = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 const out = process.argv[2], root = path.join(__dirname, "..");
@@ -66,6 +66,14 @@ function fakeMic() {
         const W = Worker;
         window.Worker = class extends W { postMessage(m, ...a) { if (m.clicks) window.clicks = m.clicks; super.postMessage(m, ...a); } constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.view) (window.views ??= []).push({ ...data.view, at: performance.now() }); }); } };
     }, sources);
+    // Le abilità già acquisite prima di «una nota su ogni corda» e prima dei diesis.
+    const known = { tastiera: 1, diesis: 2 }[process.argv.at(-1)] ?? 0;
+    if (known) await page.addInitScript((everywhere) => {
+        if (localStorage.getItem("fretta-web.progressi")) return;
+        const d = Math.floor(Date.now() / 864e5) - 1, open = [64, 59, 55, 50, 45, 40], natural = [0, 2, 4, 5, 7, 9, 11];
+        const ids = [6, 5, 4, 3, 2, 1].flatMap((s) => [`v${s}`, ...natural.map((n) => `${s}-${n}`)]).concat(everywhere ? natural.map((n) => `o-${n}`) : []);
+        localStorage.setItem("fretta-web.progressi", ["fretta-web|1", ...ids.map((id) => `nota|${id}|1|${d + 3}|${d}|${d}:1:900`)].join("\n"));
+    }, known === 2);
     const mute = process.argv.includes("muto"), rhythm = mute || process.argv.includes("ritmo");
     await page.addInitScript((level) => { window.CLICK = level; }, mute ? 0 : 0.05);
     if (rhythm) await page.addInitScript(() => { if (!localStorage.getItem("fretta-web.progressi")) { const d = Math.floor(Date.now() / 864e5) - 1; localStorage.setItem("fretta-web.progressi", ["fretta-web|1", ...[6, 5, 4, 3, 2, 1].map((s) => `nota|v${s}|1|${d + 3}|${d}|${d}:1:900`)].join("\n")); } });
