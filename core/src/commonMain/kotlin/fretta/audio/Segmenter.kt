@@ -87,8 +87,16 @@ class Segmenter(private val config: PipelineConfig) {
     /** The current noise floor in dBFS; null before the first hop. */
     val noiseFloorDb: Double? get() = noiseFloor.floorDb
 
+    /**
+     * A re-pluck in the last frame too soft to be a note by itself, or null. On a ringing string some real plucks look like this:
+     * the rhythm rounds use it only where they expect a note and have none.
+     */
+    var weakOnsetHop: Int? = null
+        private set
+
     /** Frames must arrive in hop order, one per hop. Returns the Note event this hop emitted, if any. */
     fun process(frame: Frame): NoteEvent? {
+        weakOnsetHop = null
         recent.addLast(frame)
         if (recent.size > recentCapacity) recent.removeFirst()
         if (state == State.Idle) noiseFloor = noiseFloor.add(frame.levelDb)
@@ -140,6 +148,7 @@ class Segmenter(private val config: PipelineConfig) {
             val before = frameAt(queued - 1).levelDb
             val after = (queued..queued + REPLUCK_LOOKAHEAD_HOPS).maxOf { frameAt(it).levelDb }
             if (after - before >= config.repluckRiseDb && ioiAllows(queued)) return queued
+            if (after - before >= config.weakRiseDb) weakOnsetHop = queued
         }
 
         if (!isFluxPeak(frame) || !ioiAllows(hop)) return null

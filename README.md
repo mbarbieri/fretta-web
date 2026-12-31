@@ -1,6 +1,6 @@
 # fretta-web
 
-App web per esercitarsi con la chitarra: lezioni brevi che ascoltano, vanno avanti da sole e si fermano solo sugli errori. Per ora contiene il primo livello, "Prime note": le corde a vuoto e le note naturali sulle corde 6 e 5.
+App web per esercitarsi con la chitarra: lezioni brevi che ascoltano, vanno avanti da sole e si fermano solo sugli errori. Per ora contiene due livelli: "Prime note", le corde a vuoto e le note naturali sulle corde 6 e 5, e "A tempo", una o due note per clic del metronomo.
 
 Il sito è su https://fretta.stratodev.org e l’app su https://fretta.stratodev.org/app/. GitHub Pages pubblica `docs/` così com’è; `docs/CNAME` contiene l’indirizzo. Audio e progressi restano sul telefono.
 
@@ -18,7 +18,7 @@ Il sito è su https://fretta.stratodev.org e l’app su https://fretta.stratodev
 ./gradlew :core:jvmTest       # i test dell'ascolto e della lezione
 ./gradlew :core:publishWeb    # dopo ogni modifica: ricompila docs/app/core e aggiorna docs/app/sw.js
 node web/check.mjs            # italiano e inglese hanno le stesse voci
-node web/lesson.cjs <cartella immagini> [en-GB]   # una lezione intera (serve Playwright)
+node web/lesson.cjs <cartella immagini> [en-GB] [ritmo | muto]   # una lezione intera (serve Playwright)
 ```
 
 ## Regole della lezione
@@ -28,3 +28,12 @@ node web/lesson.cjs <cartella immagini> [en-GB]   # una lezione intera (serve Pl
 - Una nota torna dopo 1, 3, 7, 14 e 30 giorni. Un errore la riporta al giorno dopo, e una risposta giusta oltre i 6 secondi anche.
 - Il punteggio vale solo per le note sulla tastiera già incontrate: 100 punti entro 2 secondi, 50 dai 10 in su, 0 se non è giusta al primo colpo.
 - I progressi salvati usano gli `id` di `Item`: non vanno cambiati.
+
+## Regole dei giri a tempo
+
+- Arrivano in fondo alla lezione quando le corde a vuoto sono acquisite: 20 note e 5 giri invece di 30 note.
+- Un giro ha 4 clic per entrare e 8 battiti da suonare. Non si ferma a metà: si giudica alla fine, e uno non riuscito si ripete.
+- Il clic esce dall'altoparlante e il microfono lo risente: le note si confrontano con quello (`ClickTracker`, `Round`), così il ritardo del telefono non conta. Con le cuffie il clic non si sente, e l'app lo dice.
+- Il clic è un sibilo tra 6 e 10 kHz, che il filtro dell'ascolto (`clickLowPassOrder`) toglie prima di cercare le note.
+- Una nota è a tempo entro il 10% della distanza tra una nota e l'altra, tra 40 e 60 ms. Il giro riesce con otto note su dieci.
+- Si suona sulle corde 5 e 3: sono quelle su cui le registrazioni provano che l'ascolto sente le pennate ripetute in fretta.

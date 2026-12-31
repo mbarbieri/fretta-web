@@ -2,7 +2,8 @@ package fretta.lesson
 
 import kotlin.math.roundToInt
 
-/** Una risposta: il giorno, se era giusta al primo colpo e senza aiuti, e dopo quanti millisecondi (null se non si è misurato). */
+/** Una risposta: il giorno, se era giusta al primo colpo e senza aiuti, e quanti millisecondi ([ms], null se non si sono
+ * misurati): per una nota il tempo per trovarla, per un giro a tempo la distanza media dal battito. */
 data class Answer(val day: Int, val clean: Boolean, val ms: Int?)
 
 /**
@@ -65,9 +66,9 @@ class Progress(saved: String = "") {
 
     fun acquired(skill: Skill) = skill.items.all(::acquired)
 
-    /** Un'abilità si apre quando le precedenti sono state incontrate per intero e quasi tutte acquisite. Un errore di oggi non la richiude. */
+    /** Un'abilità si apre quando quella prima è stata incontrata per intero e quasi tutta acquisita. Un errore di oggi non la richiude. */
     fun open(skill: Skill): Boolean = skill.items.any { of(it) != null } ||
-        Skill.entries.take(skill.ordinal).all { before -> before.items.all { of(it) != null } && before.items.count { !acquired(it) } <= 1 }
+        skill.after.let { before -> before == null || open(before) && before.items.all { of(it) != null } && before.items.count { !acquired(it) } <= 1 }
 
     /** Da 0 a 1: metà per averla incontrata, tutta per averla acquisita. */
     fun fraction(skill: Skill) = skill.items.sumOf { if (acquired(it)) 1.0 else if (of(it) != null) 0.5 else 0.0 } / skill.items.size

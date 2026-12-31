@@ -7,14 +7,14 @@ enum class Kind { NEW, REVIEW, PRACTICE }
 data class Question(val item: Item, val kind: Kind)
 
 /**
- * Sceglie una domanda alla volta, guardando come sono andate le precedenti: prima ciò che va ripetuto adesso, poi i ripassi
+ * Sceglie una nota da trovare alla volta, guardando come sono andate le precedenti: prima ciò che va ripetuto adesso, poi i ripassi
  * del giorno e le novità alternate, poi le note che si sanno meno.
  * Una nota nuova si chiede senza spiegarla: chi la sa già risponde subito e passa avanti, agli altri la lezione la mostra.
  */
 class Planner(private val progress: Progress, private val today: Int, private val random: Random) {
     private class Seen(var count: Int, var last: Int, var again: Int?)
 
-    private val seen = HashMap<Item, Seen>()
+    private val seen = HashMap<Note, Seen>()
     private var index = 0
     private var lastNew = -NEW_GAP
     private var hard = 0
@@ -22,7 +22,7 @@ class Planner(private val progress: Progress, private val today: Int, private va
     fun next(): Question {
         val previous = seen.entries.maxByOrNull { it.value.last }?.key
         val again = seen.filter { (item, s) -> item != previous && s.again.let { it != null && it <= index } }.minByOrNull { it.value.again!! }?.key
-        val known = Skill.allItems.filter { progress.of(it) != null }
+        val known = notes.filter { progress.of(it) != null }
         val due = known.filter { it !in seen && progress.of(it)!!.due <= today }.shuffled(random)
             .minByOrNull { progress.of(it)!!.let { r -> r.box * 100_000 - (r.typicalMs() ?: 0) } }
         val new = newItem()
@@ -44,7 +44,7 @@ class Planner(private val progress: Progress, private val today: Int, private va
 
     /** Da chiamare dopo ogni risposta. Quella sbagliata torna dopo due domande, quella nuova e giusta dopo quattro. */
     fun answered(question: Question, clean: Boolean) {
-        val s = seen.getOrPut(question.item) { Seen(0, index, null) }
+        val s = seen.getOrPut(question.item as Note) { Seen(0, index, null) }
         s.count++
         s.last = index
         s.again = when {
@@ -56,12 +56,13 @@ class Planner(private val progress: Progress, private val today: Int, private va
         index++
     }
 
-    private fun newItem(): Item? {
-        if (hard >= MAX_HARD || Skill.allItems.count { progress.of(it)?.answers?.firstOrNull()?.day == today } >= MAX_NEW) return null
-        return Skill.entries.filter(progress::open).flatMap { it.items }.firstOrNull { progress.of(it) == null }
+    private fun newItem(): Note? {
+        if (hard >= MAX_HARD || notes.count { progress.of(it)?.answers?.firstOrNull()?.day == today } >= MAX_NEW) return null
+        return Skill.notes.filter(progress::open).flatMap { it.items }.firstOrNull { progress.of(it) == null } as Note?
     }
 
     private companion object {
+        val notes = Skill.notes.flatMap { it.items }.filterIsInstance<Note>()
         const val NEW_GAP = 3
         /** In una lezione, quante note nuove davvero nuove e quante in tutto. */
         const val MAX_HARD = 4

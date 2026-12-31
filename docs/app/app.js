@@ -1,4 +1,4 @@
-import { blockSamples, overview, sampleRate } from "./core/core.mjs";
+import { blockSamples, click, overview, sampleRate } from "./core/core.mjs";
 import { languages } from "./strings.js";
 
 const PROGRESS = "fretta-web.progressi";
@@ -37,7 +37,7 @@ const ICONS = {
     again: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/>',
 };
 const seconds = (ms) => t.seconds(Math.max(0.1, ms / 1000));
-const itemName = (item) => (item.open ? t.itemOpen(openName(item)) : t.itemName(t.notes[item.note], item.string));
+const itemName = (item) => (item.bpm ? t.itemBeat(item.perBeat, item.bpm) : item.open ? t.itemOpen(openName(item)) : t.itemName(t.notes[item.note], item.string));
 /** I due Mi a vuoto hanno bisogno di un nome diverso. */
 const openName = (item) => t.notes[item.note] + (item.string === 6 ? ` ${t.lowE}` : item.string === 1 ? ` ${t.highE}` : "");
 const OPEN = [64, 59, 55, 50, 45, 40];
@@ -91,10 +91,11 @@ const bars = (fraction) => `<div class="bars" aria-hidden="true">${[1, 2, 3, 4].
 
 function path(data) {
     const next = data.skills.find((s) => s.open && !s.acquired);
-    return level(1, ICONS.note) + data.skills.map((s) => {
+    const cards = (n) => data.skills.filter((s) => s.level === n).map((s) => {
         const status = !s.open ? t.lockedAfter[s.id] : !s.started ? t.nextNew : s.acquired || s.due <= today() ? t.reviewIn(s.due - today()) : t.inProgress;
-        return `<div class="card skill ${s.open ? "" : "locked"} ${s === next ? "current" : ""}"><span class="badge">${icon(s.id === "OPEN_STRINGS" ? ICONS.fork : ICONS.grid)}</span><div><h3>${t.skills[s.id]}</h3><p>${status}</p>${bars(s.fraction)}</div></div>`;
-    }).join("") + level(2, ICONS.metronome) + `<p class="muted">${t.later}</p>`;
+        return `<div class="card skill ${s.open ? "" : "locked"} ${s === next ? "current" : ""}"><span class="badge">${icon(s.level === 2 ? ICONS.metronome : s.id === "OPEN_STRINGS" ? ICONS.fork : ICONS.grid)}</span><div><h3>${t.skills[s.id]}</h3><p>${status}</p>${bars(s.fraction)}</div></div>`;
+    }).join("");
+    return level(1, ICONS.note) + cards(1) + level(2, ICONS.metronome) + cards(2) + level(3, ICONS.grid) + `<p class="muted">${t.later}</p>`;
 }
 
 function progress(data) {
@@ -104,15 +105,17 @@ function progress(data) {
     const month = Array.from({ length: count }, (_, i) => played.has(dayOf(first) + i));
     const lessons = data.lessons.filter((l) => l.score !== null && l.score !== undefined).slice(-8).reverse();
     const weak = data.skills.flatMap((s) => s.items).filter((i) => i.weak);
-    const timed = data.skills.filter((s) => s.id !== "OPEN_STRINGS" && s.items.some((i) => i.ms));
+    const timed = data.skills.filter((s) => s.level === 1 && s.id !== "OPEN_STRINGS" && s.items.some((i) => i.ms));
+    const beats = data.skills.filter((s) => s.level === 2 && s.items.some((i) => i.ms));
     return `
         <section class="card"><h2>${t.daysTitle(month.filter(Boolean).length)}</h2><p class="muted">${t.month(now)}</p>
             <div class="calendar" aria-hidden="true">${month.map((on, i) => `<span class="${on ? "on" : ""}">${i + 1}</span>`).join("")}</div></section>
         <section class="card"><h2>${t.abilities}</h2>${data.skills.map((s) => `<div class="ability"><b>${t.skills[s.id]}</b><span>${!s.started ? t.notStarted : s.due <= today() ? t.reviewToday : s.acquired ? t.acquired : t.inProgress.toLowerCase()}</span><div class="meter"><i style="width:${s.fraction * 100}%"></i></div></div>`).join("")}</section>
         <section class="card"><h2>${t.timesTitle}</h2><p class="muted">${timed.length ? t.timesText : t.timesEmpty}</p>
             ${timed.map((s) => `<h3 class="muted" style="font-size:16px;margin-top:12px">${t.stringTitle(s.items[0].string)}</h3><div class="times">${s.items.filter((i) => i.ms).map((i) => `<div><b>${t.notes[i.note]}</b>${seconds(i.ms)}${i.firstMs ? `<br><span class="muted">${t.before(seconds(i.firstMs))}</span>` : ""}</div>`).join("")}</div>`).join("")}</section>
+        ${beats.length ? `<section class="card"><h2>${t.beatsTitle}</h2><p class="muted">${t.beatsText}</p>${beats.map((s) => `<h3 class="muted" style="font-size:16px;margin-top:12px">${t.skills[s.id]}</h3><div class="times">${s.items.filter((i) => i.ms).map((i) => `<div><b>${i.bpm}</b>${t.milliseconds(i.ms)}</div>`).join("")}</div>`).join("")}</section>` : ""}
         ${lessons.length ? `<section class="card"><h2>${t.lessonsTitle}</h2><table><thead><tr><th></th><th>${t.score}</th><th>${t.time}</th></tr></thead><tbody>${lessons.map((l) => `<tr><td>${t.date(dateOf(l.day))}</td><td>${l.score}</td><td>${l.ms ? seconds(l.ms) : ""}</td></tr>`).join("")}</tbody></table></section>` : ""}
-        ${weak.length ? `<section class="card"><h2>${t.calmTitle}</h2><p class="muted">${weak.map(itemName).map((name, i) => (i ? name.replace(/^Il /, "il ") : name)).join(", ")}</p></section>` : ""}`;
+        ${weak.length ? `<section class="card"><h2>${t.calmTitle}</h2><p class="muted">${weak.map(itemName).map((name, i) => (i ? name.replace(/^(Il|Una|Due|One|Two) /, (word) => word.toLowerCase()) : name)).join(", ")}</p></section>` : ""}`;
 }
 
 function settings() {
@@ -184,10 +187,52 @@ function connect() {
     audio.onstatechange = () => { if (audio.state !== "running") interrupted(); };
 }
 
+/** Suona i clic del giro e dice alla lezione quando partono: li ritroverà nel microfono. */
+function playClicks({ round, leadMs, item, countIn, beats }) {
+    const { audio, worker } = lesson;
+    const rate = audio.sampleRate, gap = (rate * 60) / item.bpm;
+    const first = Math.round((audio.currentTime + leadMs / 1000) * rate);
+    const sound = click();
+    const buffer = audio.createBuffer(1, sound.length, rate);
+    buffer.copyToChannel(Float32Array.from(sound), 0);
+    const frames = Float64Array.from({ length: countIn + beats }, (_, i) => Math.round(first + i * gap));
+    const sources = Array.from(frames, (frame) => {
+        const source = new AudioBufferSourceNode(audio, { buffer });
+        source.connect(audio.destination);
+        source.start(frame / rate);
+        return source;
+    });
+    lesson.clicks = { round, sources };
+    worker.postMessage({ clicks: { round, frames } });
+    const draw = () => {
+        if (lesson?.clicks?.round !== round) return;
+        // Ciò che si vede segue ciò che si sente, non ciò che si è mandato all'altoparlante.
+        const beat = Math.floor(((audio.currentTime - (audio.outputLatency || 0)) * rate - first) / gap);
+        if (beat !== lesson.clicks.beat) { lesson.clicks.beat = beat; showBeat(beat, countIn); }
+        requestAnimationFrame(draw);
+    };
+    draw();
+}
+
+function stopClicks() {
+    lesson?.clicks?.sources.forEach((source) => source.stop());
+    if (lesson) lesson.clicks = null;
+}
+
+function showBeat(beat, countIn) {
+    const number = app.querySelector("#beat");
+    if (!number || beat < 0) return;
+    number.textContent = (beat % 4) + 1;
+    app.querySelector("#beat-text").textContent = beat < countIn ? t.roundListen : t.roundPlay;
+    app.querySelector(".beat").classList.toggle("on", beat >= countIn);
+    app.querySelectorAll(".beats i").forEach((dot, i) => dot.classList.toggle("on", i <= beat - countIn));
+}
+
 /** Una telefonata, un'altra app, lo schermo spento: la lezione resta com'è finché la si riprende. */
 function interrupted() {
     if (!lesson || lesson.stopped || lesson.view?.phase === "DONE") return;
     lesson.stopped = true;
+    stopClicks();
     closeMic(lesson);
     app.className = "lesson";
     app.innerHTML = `<main class="body center"><img src="geco-fermo.svg" alt="" width="200" height="200"><h1>${t.stoppedTitle}</h1><p>${t.stoppedText}</p></main><div class="buttons"><button class="main-button" id="resume">${t.resume}</button><button class="main-button quiet" id="leave">${t.leave}</button></div>`;
@@ -218,6 +263,8 @@ function show({ view, saved }) {
     lesson.view = view;
     const stored = view.answered === 0 || write(PROGRESS, saved);
     if (lesson.stopped) return;
+    const counting = view.phase === "COUNT" || view.phase === "PLAYING";
+    if (!counting) stopClicks();
     if (view.phase === "DONE") {
         closeMic(lesson);
         return end(view.summary, stored);
@@ -230,6 +277,10 @@ function show({ view, saved }) {
             <div class="steps" role="img" aria-label="${t.progressLabel(Math.min(view.answered + 1, view.total), view.total)}">${Array.from({ length: 12 }, (_, i) => `<i style="--fill:${Math.max(0, Math.min(1, filled - i)) * 100}%"></i>`).join("")}</div></header>
         ${SCREENS[view.phase](view)}`;
     app.querySelector("#close").onclick = () => leave();
+    if (counting) {
+        if (lesson.clicks?.round !== view.round) { stopClicks(); playClicks(view); }
+        else showBeat(lesson.clicks.beat, view.countIn);
+    }
     if (first) scrollTo(0, 0);
     say([...app.querySelectorAll("[data-say]")].map((e) => e.textContent).join(". "));
 }
@@ -253,9 +304,46 @@ const SCREENS = {
     HINT: (view) => question(view, dotsOf(view.item), `<span data-say>${where(view.item)}</span>`) + foot(t.playToGoOn(label(view.item))),
     RIGHT: (view) => question(view, dotsOf(view.item)) + `<footer class="foot right"><span class="tick">${icon(ICONS.check, 30, 3)}</span><div><h2 data-say>${t.right}</h2>${view.answered < view.total ? t.rightNext : t.rightLast}</div>${view.ms && !view.item.open ? `<span class="time">${seconds(view.ms)}</span>` : ""}</footer>`,
     SKIPPED: (view) => question(view, dotsOf(view.item), where(view.item)) + `<footer class="foot"><div><h2 data-say>${t.skipped}</h2>${t.skippedText}</div></footer>`,
+    COUNT: round, PLAYING: round,
+    ROUND: roundEnd,
+    NO_CLICK: () => `<main class="body center"><img src="geco-fermo.svg" alt="" width="200" height="200"><h1 data-say>${t.noClick}</h1><p data-say>${t.noClickText}</p></main>${foot(t.listening)}`,
     PAUSED: () => `<main class="body center"><img src="geco-fermo.svg" alt="" width="200" height="200"><h1 data-say>${t.paused}</h1><p>${t.pausedText}</p></main>${foot(t.listening)}`,
     WRONG: wrong,
 };
+
+function round({ kind, item, string, beats }) {
+    const note = openName({ string, note: OPEN[string - 1] % 12 });
+    return `<main class="body"><p class="kind">${t.kinds[kind]}</p><h1 class="ask" data-say>${t.roundTitle(note, string)}</h1>
+        <p class="how"><b data-say>${t.roundHow(item.perBeat)}</b>${t.roundTempo(item.bpm)}</p>
+        <div class="beat"><b id="beat" aria-hidden="true">${icon(ICONS.metronome, 84, 1.8)}</b><span id="beat-text">${t.roundWait}</span></div>
+        <div class="beats" aria-hidden="true">${"<i></i>".repeat(beats)}</div>
+        ${kind === "NEW" ? `<p class="explain">${t.roundTip}</p>` : ""}${neck(string, [{ string, fret: 0, label: t.notes[OPEN[string - 1] % 12] }])}</main>`;
+}
+
+function roundEnd(view) {
+    const { offsets, clean, early, late, missed } = view, total = offsets.length;
+    const heading = clean ? t.inTime : missed >= early + late ? t.missed(total - missed, total) : early > 2 * late ? t.early : late > 2 * early ? t.late : t.uneven;
+    const next = view.answered < view.total ? t.roundNext : t.rightLast;
+    return `<main class="body middle"><p class="kind">${t.itemBeat(view.item.perBeat, view.item.bpm)}</p><h1 class="ask" data-say>${heading}</h1>
+        ${chart(view)}<p class="explain">${t.roundCount(total - early - late - missed, total)}${missed ? t.missedNote : ""}</p></main>
+        ${clean ? `<footer class="foot right"><span class="tick">${icon(ICONS.check, 30, 3)}</span><div>${next}</div></footer>` : `<footer class="foot"><div>${next}</div></footer>`}`;
+}
+
+/** Una colonna per nota: la fascia verde è il battito, sopra chi arriva prima, sotto chi arriva dopo. */
+function chart({ offsets, windowMs }) {
+    const left = 66, width = 276, middle = 110, most = 160, scale = 92 / most, band = windowMs * scale;
+    const step = width / offsets.length, radius = Math.min(10, step * 0.4);
+    let s = `<rect x="${left}" y="${middle - band}" width="${width}" height="${2 * band}" rx="10" fill="#D5F2E8"/><path d="M${left} ${middle}h${width}" stroke="#0A5748" stroke-width="1.6" stroke-dasharray="3 5"/>`;
+    for (const [y, text] of [[30, t.chart.early], [middle + 5, t.chart.inTime], [200, t.chart.late]]) s += `<text x="0" y="${y}" font-size="15" font-weight="600" fill="#55607A">${text}</text>`;
+    // Una nota mancata è un buco nell'elenco, che forEach salterebbe.
+    [...offsets].forEach((offset, i) => {
+        const x = left + (i + 0.5) * step;
+        if (offset == null) { s += `<path d="M${x - 6} ${middle}h12" stroke="#55607A" stroke-width="4" stroke-linecap="round"/>`; return; }
+        const y = middle + Math.max(-most, Math.min(most, offset)) * scale, good = Math.abs(offset) <= windowMs;
+        s += `<circle cx="${x}" cy="${y}" r="${radius}" fill="${good ? "#8ADBA6" : "#FF8A70"}" stroke="#17233F" stroke-width="1.8" ${good ? "" : 'stroke-dasharray="3 2.4"'}/>`;
+    });
+    return `<svg class="neck" viewBox="0 0 346 220" aria-hidden="true">${s}</svg>`;
+}
 
 function wrong(view) {
     const { item, heard, gap } = view;
@@ -284,10 +372,14 @@ function wrong(view) {
 function end(s, stored) {
     const { result, previous } = s;
     const card = [];
-    if (s.improved) card.push([ICONS.grid, s.improved.ms ? t.improvedFaster(itemName(s.improved.item)) : t.improvedClean(itemName(s.improved.item)), s.improved.ms ? t.improvedTimes(seconds(s.improved.ms), seconds(s.improved.beforeMs)) : t.improvedCleanText]);
-    if (s.review) card.push([ICONS.again, t.reviewTomorrow(itemName(s.review)), t.reviewText]);
+    if (s.improved) {
+        const { item, ms, beforeMs } = s.improved, name = itemName(item);
+        if (item.bpm) card.push([ICONS.metronome, ms ? t.improvedCloser(name) : t.improvedRound(name), ms ? t.improvedBeat(ms, beforeMs) : t.improvedRoundText]);
+        else card.push([ICONS.grid, ms ? t.improvedFaster(name) : t.improvedClean(name), ms ? t.improvedTimes(seconds(ms), seconds(beforeMs)) : t.improvedCleanText]);
+    }
+    if (s.review) card.push([ICONS.again, (s.review.bpm ? t.reviewRound : t.reviewTomorrow)(itemName(s.review)), t.reviewText]);
     const box = (name, value, before) => `<div class="card"><p class="muted">${name}</p><div class="big">${value}</div>${before ? `<p class="muted">${t.lastTime(before)}</p>` : ""}</div>`;
-    app.innerHTML = `<main class="body center"><img src="geco.svg" alt="" width="220" height="220"><h1 data-say>${t.endTitle}</h1><p>${t.endClean(s.clean, s.answers)}</p>
+    app.innerHTML = `<main class="body center"><img src="geco.svg" alt="" width="220" height="220"><h1 data-say>${t.endTitle}</h1><p>${t.endClean(s.clean, s.notes)}${s.rounds ? `<br>${t.endRounds(s.cleanRounds, s.rounds)}` : ""}</p>
         ${result.score != null ? `<div class="scores">${box(t.score, result.score, previous?.score)}${result.ms ? box(t.time, seconds(result.ms), previous?.ms ? seconds(previous.ms) : "") : ""}</div>` : ""}
         ${card.length ? `<div class="card end-card">${card.map(([symbol, head, text]) => `<div class="skill"><span style="color:var(--blue)">${icon(symbol, 28)}</span><div><h3>${head}</h3><p>${text}</p></div></div>`).join("")}</div>` : ""}
         ${stored ? "" : `<p class="error" role="alert">${t.errors.save}</p>`}</main><div class="buttons"><button class="main-button" id="end">${t.end}</button></div>`;

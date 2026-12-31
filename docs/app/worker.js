@@ -9,11 +9,12 @@ let blocks = 0;
 onmessage = ({ data }) => {
     if (data.start) runner = new LessonRunner(data.start.saved, data.start.today);
     if (data.restart) runner.restart();
+    if (data.clicks) runner.schedule(data.clicks.round, data.clicks.frames);
     if (data.port) {
         // I blocchi del microfono di prima non contano più.
         port?.close();
         port = data.port;
-        port.onmessage = ({ data: block }) => listen(block);
+        port.onmessage = ({ data: { block, frame } }) => listen(block, frame);
     }
     if (data.start || data.restart) send();
 };
@@ -22,8 +23,8 @@ function send() {
     postMessage({ view: runner.view(), saved: runner.save() });
 }
 
-function listen(block) {
-    if (runner.listen(block)) send();
+function listen(block, frame) {
+    if (runner.listen(block, frame)) send();
     loudest = Math.max(loudest, runner.loudness);
     if (++blocks % 6 === 0) {
         postMessage({ loudness: loudest });
