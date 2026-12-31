@@ -134,14 +134,14 @@ const LEVEL_ICONS = [ICONS.chords, ICONS.grid, ICONS.metronome, ICONS.grid, ICON
 /** I livelli aperti nel Percorso: all'inizio solo quello a cui si è arrivati, poi quelli che si toccano. */
 let openLevels = null;
 const level = (n, symbol, title, small, inside) => `<details data-level="${n}" ${openLevels.has(n) ? "open" : ""}><summary class="level"><span class="badge">${icon(symbol)}</span><div><p>${small}</p><h2>${title}</h2></div><span class="turn">${icon(ICONS.down, 26, 2.5)}</span></summary>${inside}</details>`;
-const bars = (fraction) => `<div class="bars" aria-hidden="true">${[1, 2, 3, 4].map((n) => `<i class="${fraction * 4 >= n - 0.001 || (n === 1 && fraction > 0) ? "on" : ""}"></i>`).join("")}</div>`;
+const bars = (fraction) => `<span class="bars" aria-hidden="true">${[1, 2, 3, 4].map((n) => `<i class="${fraction * 4 >= n - 0.001 || (n === 1 && fraction > 0) ? "on" : ""}"></i>`).join("")}</span>`;
 
 function path(data) {
     const next = data.skills.find((s) => s.level && s.open && !s.acquired);
     openLevels ??= new Set([next?.level ?? 1]);
     const cards = (n) => data.skills.filter((s) => s.level === n).map((s) => {
         const status = !s.open ? t.lockedAfter[s.id] ?? t.after(t.skills[s.after]) : !s.started ? t.nextNew : s.acquired || s.due <= today() ? t.reviewIn(s.due - today()) : t.inProgress;
-        return `<div class="card skill ${s.open ? "" : "locked"} ${s === next ? "current" : ""}"><span class="badge">${icon(s.id === "OPEN_STRINGS" ? ICONS.fork : LEVEL_ICONS[s.level])}</span><div><h3>${t.skills[s.id]}</h3><p>${status}</p>${bars(s.fraction)}</div><button class="try" data-only="${s.id}" aria-label="${(s.open ? t.practiseLabel : t.tryLabel)(skillName(s))}">${s.open ? t.practise : t.tryIt}</button></div>`;
+        return `<button class="card skill ${s.open ? "" : "locked"} ${s === next ? "current" : ""}" data-only="${s.id}" aria-label="${(s.open ? t.practiseLabel : t.tryLabel)(skillName(s))}. ${status}"><span class="badge">${icon(s.id === "OPEN_STRINGS" ? ICONS.fork : LEVEL_ICONS[s.level])}</span><span class="about"><b>${t.skills[s.id]}</b><span>${status}</span>${bars(s.fraction)}</span></button>`;
     }).join("");
     return t.levelNames.map((name, i) => level(i + 1, i === 0 ? ICONS.note : LEVEL_ICONS[i + 1], name, t.level(i + 1), cards(i + 1))).join("")
         + level(0, ICONS.chords, t.chordsTitle, t.sidePath, `<p class="muted">${t.chordsText}</p>${cards(0)}`);

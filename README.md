@@ -24,7 +24,7 @@ node web/lesson.cjs <cartella immagini> [en-GB] [ritmo | muto | solo=ABILITÀ]  
 
 ## Regole della lezione
 
-- Ogni abilità si può suonare da sola, dal Percorso. Se il percorso non ci è ancora arrivato è una prova: i progressi restano com'erano. Altrimenti conta come sempre, ma la lezione di oggi resta da fare.
+- Ogni abilità si può suonare da sola, toccandola nel Percorso. Se il percorso non ci è ancora arrivato è una prova: i progressi restano com'erano. Altrimenti conta come sempre, ma la lezione di oggi resta da fare.
 - Il tempo si conta in blocchi di 10 ms di audio, mai con l'orologio. Durante la domanda non si vede.
 - Una nota nuova si chiede prima di mostrarla: chi la sa già passa avanti, agli altri la lezione la mostra dopo 6 secondi.
 - Una nota torna dopo 1, 3, 7, 14 e 30 giorni. Un errore la riporta al giorno dopo, e una risposta giusta oltre i 6 secondi anche.
