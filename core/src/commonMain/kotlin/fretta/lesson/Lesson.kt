@@ -1,9 +1,13 @@
 package fretta.lesson
 
+import fretta.audio.TriadResult
 import kotlin.random.Random
 
 /** Una nota sentita. Con [struck] falso l'altezza è cambiata senza una nuova pennata; con [corrects] è la nota di prima, letta meglio. */
 data class Heard(val midi: Int, val onsetHop: Int, val struck: Boolean = true, val corrects: Boolean = false)
+
+/** Tre corde suonate insieme. [result] le confronta con l'accordo chiesto in quel momento. */
+data class Strum(val result: TriadResult, val onsetHop: Int)
 
 /** COUNT, PLAYING, ROUND e NO_CLICK riguardano i giri a tempo: si entra, si suona, si guarda com'è andata, il clic non si sente. */
 enum class Phase { SILENCE, ASKING, HINT, WRONG, RIGHT, SKIPPED, PAUSED, COUNT, PLAYING, ROUND, NO_CLICK, DONE }
@@ -11,24 +15,29 @@ enum class Phase { SILENCE, ASKING, HINT, WRONG, RIGHT, SKIPPED, PAUSED, COUNT, 
 /** Ciò che è migliorato di più nella lezione, con i millisecondi di oggi e quelli di prima; senza se ora riesce al primo colpo. */
 data class Improved(val item: Item, val ms: Int?, val beforeMs: Int?)
 
-data class Summary(val clean: Int, val notes: Int, val cleanRounds: Int, val rounds: Int, val result: LessonResult, val previous: LessonResult?, val improved: Improved?, val review: Item?)
+data class Summary(val clean: Int, val notes: Int, val cleanRounds: Int, val rounds: Int, val cleanProgressions: Int, val progressions: Int, val result: LessonResult, val previous: LessonResult?, val improved: Improved?, val review: Item?)
 
 /**
  * La lezione, che va avanti da sola. Il tempo si conta in blocchi di 10 ms, mai con l'orologio.
  * Giusto: conferma breve e domanda dopo. Sbagliato: si ferma e confronta, finché non arriva la nota giusta.
  * Una domanda può avere più passi: la stessa nota su tutte le corde, una dopo l'altra.
+ * Così anche gli accordi di una progressione, che però aspettano senza limite: prepararsi richiede tempo.
  * Se passa troppo tempo mostra dove si trova la nota; dopo troppi errori la lascia per un'altra volta.
+ * Con [only] si suona una sola abilità, anche se il percorso non ci è ancora arrivato.
  * Prima le note, poi, quando le corde a vuoto sono acquisite, [rounds] giri a tempo. Un giro non si ferma a metà: si giudica alla fine.
  */
 class Lesson(
     private val progress: Progress,
     private val today: Int,
     private val random: Random = Random.Default,
-    private val rounds: Int = if (progress.open(Skill.BEATS)) ROUNDS else 0,
-    private val notes: Int = if (rounds > 0) QUESTIONS_WITH_ROUNDS else QUESTIONS,
+    private val only: Skill? = null,
+    private val rounds: Int = if (if (only == null) progress.open(Skill.BEATS) else only in Skill.rhythm) ROUNDS else 0,
+    private val notes: Int = if (only != null) (if (only in Skill.notes) ONLY_NOTES else 0) else if (rounds > 0) QUESTIONS_WITH_ROUNDS else QUESTIONS,
+    private val progressions: Int = if (only != null) (if (only in Skill.chords) PROGRESSIONS else 0) else if (ChordPlanner.due(progress, today).isEmpty()) 0 else 1,
 ) {
-    private val planner = Planner(progress, today, random)
-    private val rhythm = RhythmPlanner(progress, today)
+    private val planner = Planner(progress, today, random, only)
+    private val rhythm = RhythmPlanner(progress, today, only)
+    private val chords = ChordPlanner(progress, today, only)
     private class Done(val question: Question, val clean: Boolean, val ms: Int?)
 
     private val done = ArrayList<Done>()
@@ -55,15 +64,26 @@ class Lesson(
     var step = 0; private set
     val target: Note? get() = steps.getOrNull(step)
 
+    /** L'accordo da suonare adesso, se la domanda è una progressione. */
+    val voicing: Voicing? get() = (question?.item as? Progression)?.chords?.getOrNull(step)
+    var strum: Strum? = null; private set
+    private val lastStep get() = (question?.item as? Progression)?.chords?.lastIndex ?: steps.lastIndex
+
     /** Vero se la nota con il diesis si chiede con il nome del bemolle. */
     var flat = false; private set
     var wrongs = 0; private set
     var lastMs: Int? = null; private set
     var summary: Summary? = null; private set
 
-    /** A che punto è la lezione: una nota su tutte le corde vale per tre domande, perché dura di più. */
-    val answered get() = done.sumOf { if (it.question.item is Everywhere) EVERYWHERE_WEIGHT else 1 }
-    var total = notes + rounds; private set
+    /** A che punto è la lezione: una nota su tutte le corde vale per tre domande, perché dura di più, e una progressione per quattro. */
+    val answered get() = done.sumOf { weight(it.question.item) }
+    var total = notes + progressions * PROGRESSION_WEIGHT + rounds; private set
+
+    private fun weight(item: Item) = when (item) {
+        is Everywhere -> EVERYWHERE_WEIGHT
+        is Progression -> PROGRESSION_WEIGHT
+        else -> 1
+    }
 
     /** Il giro in corso. [roundNumber] cambia ogni volta che la pagina deve suonare i clic da capo, dopo [leadHops]. */
     private var round: Round? = null
@@ -86,7 +106,7 @@ class Lesson(
     /** Dopo un'interruzione l'ascolto riparte da capo: di nuovo silenzio, poi la stessa domanda, senza misurarne il tempo. */
     fun restart() {
         if (phase == Phase.DONE) return
-        if (phase == Phase.RIGHT && step < steps.lastIndex) startStep(step + 1)
+        if (phase == Phase.RIGHT && step < lastStep) startStep(step + 1)
         else if (phase == Phase.RIGHT || phase == Phase.SKIPPED || phase == Phase.ROUND) question = null
         round = null
         delay = null
@@ -95,14 +115,14 @@ class Lesson(
         go(Phase.SILENCE)
     }
 
-    /** Un blocco di ascolto, con la nota riconosciuta se ce n'è una. Vero se la schermata cambia. */
-    fun onHop(note: Heard? = null): Boolean {
+    /** Un blocco di ascolto, con la nota o l'accordo riconosciuto, se ce n'è uno. Vero se la schermata cambia. */
+    fun onHop(note: Heard? = null, strum: Strum? = null): Boolean {
         val now = hop++
         val since = now - phaseHop
         when (phase) {
             Phase.SILENCE -> if (since >= SILENCE_HOPS) return ask(now)
-            Phase.RIGHT -> if (step < steps.lastIndex) {
-                if (since >= STEP_HOPS) return nextStep(now)
+            Phase.RIGHT -> if (step < lastStep) {
+                if (since >= if (voicing != null) CHORD_STEP_HOPS else STEP_HOPS) return nextStep(now)
             } else if (since >= RIGHT_HOPS) return ask(now)
             Phase.SKIPPED -> if (since >= SKIPPED_HOPS) return ask(now)
             Phase.ROUND -> if (since >= if (roundResult!!.clean) CLEAN_ROUND_HOPS else ROUND_HOPS) return ask(now)
@@ -110,6 +130,12 @@ class Lesson(
             Phase.COUNT, Phase.PLAYING -> return play(note, now)
             Phase.ASKING, Phase.HINT, Phase.WRONG, Phase.PAUSED -> {
                 if (question!!.item is Beat) return note != null && note.struck && note.onsetHop >= phaseHop && count(now)
+                if (voicing != null) {
+                    if (strum != null) return judge(strum, now)
+                    if (phase != Phase.ASKING || since < if (question!!.kind == Kind.NEW) NEW_HINT_HOPS else CHORD_HINT_HOPS) return false
+                    helped = true
+                    return go(Phase.HINT, now)
+                }
                 // Una nota cominciata prima della domanda è la coda di quella precedente.
                 if (note != null && note.onsetHop >= askedHop) return judge(note, now)
                 val limit = if (question!!.kind == Kind.NEW) NEW_HINT_HOPS else HINT_HOPS
@@ -188,22 +214,66 @@ class Lesson(
         return go(Phase.WRONG, now)
     }
 
+    private fun judge(played: Strum, now: Int): Boolean {
+        val asked = question!!
+        // Chi va spedito può suonare l'accordo mentre quello di prima viene ancora confermato.
+        if (played.onsetHop < askedHop - (if (step > 0) CHORD_STEP_HOPS else 0)) return false
+        if (played.result.correct) {
+            strum = played
+            if (wrongs > 0 || helped) failed = true
+            lastMs = if (timed && wrongs == 0 && !helped) ((played.onsetHop - askedHop) * 10).coerceAtLeast(0) else null
+            lastMs?.let { stepTimes += it }
+            if (step == lastStep) finish(asked, !failed, if (!failed && stepTimes.size * 2 > step) median(stepTimes) else null)
+            return go(Phase.RIGHT, now)
+        }
+        // Le dita sulle corde, o l'accordo di prima ripetuto subito: non sono risposte.
+        if (played.result.noise) return false
+        val before = (asked.item as Progression).chords.getOrNull(step - 1)
+        if (wrongs == 0 && played.onsetHop < askedHop + REPEAT_HOPS && played.result.heard == before?.midis) return false
+        strum = played
+        wrongs++
+        if (wrongs < MAX_WRONGS) return go(Phase.WRONG, now)
+        finish(asked, false, null)
+        return go(Phase.SKIPPED, now)
+    }
+
+    /** Chi suona lascia la progressione per un'altra volta. */
+    fun skip(): Boolean {
+        if (voicing == null || phase != Phase.ASKING && phase != Phase.HINT && phase != Phase.WRONG) return false
+        finish(question!!, false, null)
+        return go(Phase.SKIPPED, hop)
+    }
+
     private fun finish(asked: Question, clean: Boolean, ms: Int?) {
         progress.answer(asked.item, clean, ms, today)
-        if (asked.item is Beat) rhythm.answered(asked.item, clean) else planner.answered(asked, clean)
+        when (asked.item) {
+            is Beat -> rhythm.answered(asked.item, clean)
+            is Progression -> chords.answered(asked.item, clean)
+            else -> planner.answered(asked, clean)
+        }
         done += Done(asked, clean, ms)
-        if (done.size == DAY_ANSWERS) progress.addDay(today)
+        if (answered >= DAY_ANSWERS) progress.addDay(today)
     }
 
     private fun ask(now: Int): Boolean {
         heard = null
+        strum = null
         if (phase == Phase.SILENCE && question != null) {
             askedHop = now
             lastSoundHop = now
             if (question!!.item is Beat) return count(now)
             return go(if (wrongs > 0 || helped) Phase.HINT else Phase.ASKING, now)
         }
-        if (answered >= notes) {
+        if (done.sumOf { if (it.question.item is Progression) 0 else weight(it.question.item) } >= notes) {
+            val leftChords = progressions - done.count { it.question.item is Progression }
+            if (leftChords > 0) {
+                total = answered + leftChords * PROGRESSION_WEIGHT + rounds
+                question = chords.next()
+                failed = false
+                stepTimes.clear()
+                startStep(0)
+                return listen(now)
+            }
             val left = rounds - done.count { it.question.item is Beat }
             if (left == 0) return end(now)
             total = answered + left
@@ -229,6 +299,7 @@ class Lesson(
         timed = true
         lastMs = null
         heard = null
+        strum = null
     }
 
     private fun nextStep(now: Int): Boolean {
@@ -252,9 +323,12 @@ class Lesson(
             ms = if (enough) median(fretboard.mapNotNull { it.ms }) else null,
         )
         val review = review()
-        val (rounds, notes) = done.partition { it.question.item is Beat }
-        summary = Summary(notes.count { it.clean }, notes.size, rounds.count { it.clean }, rounds.size, result, progress.lessons.lastOrNull { it.score != null }, improved(except = review), review)
-        progress.addLesson(result)
+        val rounds = done.filter { it.question.item is Beat }
+        val chords = done.filter { it.question.item is Progression }
+        val notes = done.filter { it !in rounds && it !in chords }
+        summary = Summary(notes.count { it.clean }, notes.size, rounds.count { it.clean }, rounds.size, chords.count { it.clean }, chords.size, result, progress.lessons.lastOrNull { it.score != null }, improved(except = review), review)
+        // Chi suona una sola abilità ha ancora davanti la lezione di oggi.
+        if (only == null) progress.addLesson(result)
         return go(Phase.DONE, now)
     }
 
@@ -283,6 +357,15 @@ class Lesson(
     }
 
     companion object {
+        /** Quando si suona una sola abilità. */
+        const val ONLY_NOTES = 15
+        const val PROGRESSIONS = 4
+        const val PROGRESSION_WEIGHT = 4
+
+        /** Meno di quanto serve per riconoscere un accordo: così quello dopo si può suonare subito. */
+        const val CHORD_STEP_HOPS = 40
+        const val CHORD_HINT_HOPS = 2000
+        const val REPEAT_HOPS = 200
         const val QUESTIONS = 30
         const val QUESTIONS_WITH_ROUNDS = 20
         const val ROUNDS = 5

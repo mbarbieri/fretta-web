@@ -6,7 +6,7 @@ private val OPEN = listOf(64, 59, 55, 50, 45, 40)
 fun openMidi(string: Int) = OPEN[string - 1]
 
 /**
- * Le abilità, nell'ordine in cui compaiono. Ognuna si apre dopo [after]: il tempo chiede solo le corde a vuoto, quindi va avanti
+ * Le abilità, nell'ordine in cui compaiono. Gli accordi sono un percorso a parte, senza livello (0): si può cominciare quando si vuole. Ognuna si apre dopo [after]: il tempo chiede solo le corde a vuoto, quindi va avanti
  * insieme alle note sulla tastiera. I progressi salvano gli [Item.id], non questi nomi.
  */
 enum class Skill(val level: Int, val items: List<Item>, val after: Skill?) {
@@ -21,11 +21,16 @@ enum class Skill(val level: Int, val items: List<Item>, val after: Skill?) {
     SHARPS_6_5(3, sharps(6) + sharps(5), EVERYWHERE),
     SHARPS_4_3(3, sharps(4) + sharps(3), SHARPS_6_5),
     SHARPS_2_1(3, sharps(2) + sharps(1), SHARPS_4_3),
+    CHORDS_C_321(0, progressions(3, "C F G C", "C Am F G", "Dm G Em Am", "Am F C G"), null),
+    CHORDS_C_432(0, progressions(4, "C F G C", "C Am F G", "Dm G Em Am", "Am F C G"), CHORDS_C_321),
+    CHORDS_G_321(0, progressions(3, "G C D G", "G Em C D", "Am D G Em", "Em C G D"), CHORDS_C_432),
+    CHORDS_G_432(0, progressions(4, "G C D G", "G Em C D", "Am D G Em", "Em C G D"), CHORDS_G_321),
     ;
 
     companion object {
-        val notes = entries.filter { it.level != 2 }
+        val notes = entries.filter { it.level == 1 || it.level == 3 }
         val rhythm = entries.filter { it.level == 2 }
+        val chords = entries.filter { it.level == 0 }
         val allItems = entries.flatMap { it.items }
     }
 }
@@ -73,6 +78,29 @@ data class Beat(val bpm: Int, val perBeat: Int) : Item {
     /** Fino a che distanza dal battito una nota è a tempo: più larga quando si va piano. */
     val windowMs get() = (noteHops * 10 * 0.1).toInt().coerceIn(40, 60)
 }
+
+/** Una triade su tre corde vicine: [lowest] è la corda più grave, [frets] i tasti dalla più grave alla più acuta. */
+data class Voicing(val root: Int, val minor: Boolean, val lowest: Int, val frets: List<Int>) {
+    val midis get() = frets.mapIndexed { i, fret -> openMidi(lowest - i) + fret }
+}
+
+/** Una progressione di quattro accordi, tutti in posizioni vicine sulle stesse tre corde. */
+data class Progression(private val names: String, val lowest: Int) : Item {
+    override val id get() = "a$lowest-${names.replace(' ', '.')}"
+    val chords = names.split(" ").map { name -> Voicing(ROOTS.getValue(name.first()), name.endsWith("m"), lowest, SHAPES.getValue(lowest).getValue(name)) }
+
+    /** I tasti tra cui stanno tutti: ogni accordo vi si trova in un modo solo. */
+    val lowFret get() = chords.minOf { it.frets.min() }
+    val highFret get() = chords.maxOf { it.frets.max() }
+}
+
+private val ROOTS = mapOf('C' to 0, 'D' to 2, 'E' to 4, 'F' to 5, 'G' to 7, 'A' to 9)
+private val SHAPES = mapOf(
+    3 to mapOf("C" to listOf(5, 5, 3), "Dm" to listOf(7, 6, 5), "D" to listOf(7, 7, 5), "Em" to listOf(4, 5, 3), "F" to listOf(5, 6, 5), "G" to listOf(4, 3, 3), "Am" to listOf(5, 5, 5)),
+    4 to mapOf("C" to listOf(5, 5, 5), "Dm" to listOf(7, 7, 6), "D" to listOf(7, 7, 7), "Em" to listOf(5, 4, 5), "F" to listOf(7, 5, 6), "G" to listOf(5, 4, 3), "Am" to listOf(7, 5, 5)),
+)
+
+private fun progressions(lowest: Int, vararg names: String) = names.map { Progression(it, lowest) }
 
 private val NATURALS = setOf(0, 2, 4, 5, 7, 9, 11)
 

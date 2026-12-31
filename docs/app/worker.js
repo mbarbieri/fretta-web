@@ -7,8 +7,9 @@ let loudest = 0;
 let blocks = 0;
 
 onmessage = ({ data }) => {
-    if (data.start) runner = new LessonRunner(data.start.saved, data.start.today);
+    if (data.start) runner = new LessonRunner(data.start.saved, data.start.today, data.start.only);
     if (data.restart) runner.restart();
+    if (data.skip && runner.skip()) send();
     if (data.clicks) runner.schedule(data.clicks.round, data.clicks.frames);
     if (data.port) {
         // I blocchi del microfono di prima non contano più.

@@ -11,7 +11,10 @@ data class Question(val item: Item, val kind: Kind)
  * del giorno e le novità alternate, poi le note che si sanno meno.
  * Una nota nuova si chiede senza spiegarla: chi la sa già risponde subito e passa avanti, agli altri la lezione la mostra.
  */
-class Planner(private val progress: Progress, private val today: Int, private val random: Random) {
+class Planner(private val progress: Progress, private val today: Int, private val random: Random, only: Skill? = null) {
+    private val skills = if (only == null) Skill.notes else listOf(only)
+    private val open = { skill: Skill -> only != null || progress.open(skill) }
+    private val notes = skills.flatMap { it.items }
     private class Seen(var count: Int, var last: Int, var again: Int?)
 
     private val seen = HashMap<Item, Seen>()
@@ -58,11 +61,10 @@ class Planner(private val progress: Progress, private val today: Int, private va
 
     private fun newItem(): Item? {
         if (hard >= MAX_HARD || notes.count { progress.of(it)?.answers?.firstOrNull()?.day == today } >= MAX_NEW) return null
-        return Skill.notes.filter(progress::open).flatMap { it.items }.firstOrNull { progress.of(it) == null }
+        return skills.filter(open).flatMap { it.items }.firstOrNull { progress.of(it) == null }
     }
 
     private companion object {
-        val notes = Skill.notes.flatMap { it.items }
         const val NEW_GAP = 3
         /** In una lezione, quante note nuove davvero nuove e quante in tutto. */
         const val MAX_HARD = 4
