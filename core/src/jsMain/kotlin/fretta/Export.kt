@@ -8,6 +8,7 @@ import fretta.audio.FeatureExtractor
 import fretta.audio.Segmenter
 import fretta.audio.WEB_CONFIG
 import fretta.lesson.Beat
+import fretta.lesson.Everywhere
 import fretta.lesson.Heard
 import fretta.lesson.Item
 import fretta.lesson.Lesson
@@ -68,7 +69,17 @@ class LessonRunner(saved: String, private val today: Int) {
         o.total = lesson.total
         o.wrongs = lesson.wrongs
         o.ms = lesson.lastMs
-        lesson.question?.let { o.kind = it.kind.name; o.item = view(it.item) }
+        lesson.question?.let { question ->
+            o.kind = question.kind.name
+            // Quando si cerca una nota ovunque, la pagina riceve la nota da suonare adesso.
+            val everywhere = question.item is Everywhere
+            o.item = view(if (everywhere) lesson.target!! else question.item)
+            o.flat = lesson.flat
+            if (everywhere) {
+                o.step = lesson.step
+                o.steps = lesson.steps.map(::view).toTypedArray()
+            }
+        }
         if (lesson.question?.item is Beat) {
             o.round = lesson.roundNumber
             o.leadMs = lesson.leadHops * 10
@@ -84,9 +95,9 @@ class LessonRunner(saved: String, private val today: Int) {
                 o.missed = result.missed
             }
         }
-        val item = lesson.question?.item
+        val item = lesson.target
         val heard = lesson.heard
-        if (heard != null && item is Note) {
+        if (heard != null && item != null) {
             o.heard = heard.midi
             // Lo scarto dal punto giusto più vicino, in tasti.
             o.gap = item.midis.map { heard.midi - it }.minByOrNull { kotlin.math.abs(it) }
@@ -157,6 +168,10 @@ private fun view(item: Item): dynamic {
     if (item is Beat) {
         o.bpm = item.bpm
         o.perBeat = item.perBeat
+    }
+    if (item is Everywhere) {
+        o.everywhere = true
+        o.note = item.note
     }
     if (item !is Note) return o
     o.string = item.string

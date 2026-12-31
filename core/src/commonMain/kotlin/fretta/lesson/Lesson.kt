@@ -16,6 +16,7 @@ data class Summary(val clean: Int, val notes: Int, val cleanRounds: Int, val rou
 /**
  * La lezione, che va avanti da sola. Il tempo si conta in blocchi di 10 ms, mai con l'orologio.
  * Giusto: conferma breve e domanda dopo. Sbagliato: si ferma e confronta, finché non arriva la nota giusta.
+ * Una domanda può avere più passi: la stessa nota su tutte le corde, una dopo l'altra.
  * Se passa troppo tempo mostra dove si trova la nota; dopo troppi errori la lascia per un'altra volta.
  * Prima le note, poi, quando le corde a vuoto sono acquisite, [rounds] giri a tempo. Un giro non si ferma a metà: si giudica alla fine.
  */
@@ -23,7 +24,7 @@ class Lesson(
     private val progress: Progress,
     private val today: Int,
     private val random: Random = Random.Default,
-    rounds: Int = if (progress.open(Skill.BEATS)) ROUNDS else 0,
+    private val rounds: Int = if (progress.open(Skill.BEATS)) ROUNDS else 0,
     private val notes: Int = if (rounds > 0) QUESTIONS_WITH_ROUNDS else QUESTIONS,
 ) {
     private val planner = Planner(progress, today, random)
@@ -39,15 +40,29 @@ class Lesson(
     private var timed = true
     private var helped = false
     private var strange = false
+
+    /** Vero se la domanda è già andata storta, anche in un passo precedente. */
+    private var failed = false
+    private val stepTimes = ArrayList<Int>()
     private var beforePause = Phase.HINT
 
     var phase = Phase.SILENCE; private set
     var question: Question? = null; private set
     var heard: Heard? = null; private set
+
+    /** Le note da suonare per rispondere, una per volta: di solito una, sei quando si cerca una nota ovunque. */
+    var steps: List<Note> = emptyList(); private set
+    var step = 0; private set
+    val target: Note? get() = steps.getOrNull(step)
+
+    /** Vero se la nota con il diesis si chiede con il nome del bemolle. */
+    var flat = false; private set
     var wrongs = 0; private set
     var lastMs: Int? = null; private set
     var summary: Summary? = null; private set
-    val answered get() = done.size
+
+    /** A che punto è la lezione: una nota su tutte le corde vale per tre domande, perché dura di più. */
+    val answered get() = done.sumOf { if (it.question.item is Everywhere) EVERYWHERE_WEIGHT else 1 }
     var total = notes + rounds; private set
 
     /** Il giro in corso. [roundNumber] cambia ogni volta che la pagina deve suonare i clic da capo, dopo [leadHops]. */
@@ -71,7 +86,8 @@ class Lesson(
     /** Dopo un'interruzione l'ascolto riparte da capo: di nuovo silenzio, poi la stessa domanda, senza misurarne il tempo. */
     fun restart() {
         if (phase == Phase.DONE) return
-        if (phase == Phase.RIGHT || phase == Phase.SKIPPED || phase == Phase.ROUND) question = null
+        if (phase == Phase.RIGHT && step < steps.lastIndex) startStep(step + 1)
+        else if (phase == Phase.RIGHT || phase == Phase.SKIPPED || phase == Phase.ROUND) question = null
         round = null
         delay = null
         hop = 0
@@ -85,7 +101,9 @@ class Lesson(
         val since = now - phaseHop
         when (phase) {
             Phase.SILENCE -> if (since >= SILENCE_HOPS) return ask(now)
-            Phase.RIGHT -> if (since >= RIGHT_HOPS) return ask(now)
+            Phase.RIGHT -> if (step < steps.lastIndex) {
+                if (since >= STEP_HOPS) return nextStep(now)
+            } else if (since >= RIGHT_HOPS) return ask(now)
             Phase.SKIPPED -> if (since >= SKIPPED_HOPS) return ask(now)
             Phase.ROUND -> if (since >= if (roundResult!!.clean) CLEAN_ROUND_HOPS else ROUND_HOPS) return ask(now)
             Phase.NO_CLICK -> if (since >= NO_CLICK_HOPS) return if (unheard < MAX_UNHEARD) count(now) else end(now)
@@ -141,13 +159,15 @@ class Lesson(
 
     private fun judge(note: Heard, now: Int): Boolean {
         val asked = question!!
-        val item = asked.item as Note
+        val item = target!!
         lastSoundHop = now
         if (item.accepts(note.midi)) {
             heard = note
-            val clean = wrongs == 0 && !helped
-            lastMs = if (timed && clean) (note.onsetHop - askedHop) * 10 else null
-            finish(asked, clean, lastMs)
+            if (wrongs > 0 || helped) failed = true
+            lastMs = if (timed && wrongs == 0 && !helped) (note.onsetHop - askedHop) * 10 else null
+            lastMs?.let { stepTimes += it }
+            // Il tempo di una nota su tutte le corde è quello tipico di un passo, se se ne sono misurati abbastanza.
+            if (step == steps.lastIndex) finish(asked, !failed, if (!failed && stepTimes.size * 2 > steps.size) median(stepTimes) else null)
             return go(Phase.RIGHT, now)
         }
         val woken = phase == Phase.PAUSED
@@ -183,26 +203,48 @@ class Lesson(
             if (question!!.item is Beat) return count(now)
             return go(if (wrongs > 0 || helped) Phase.HINT else Phase.ASKING, now)
         }
-        if (done.size >= total) return end(now)
-        if (done.size >= notes) {
+        if (answered >= notes) {
+            val left = rounds - done.count { it.question.item is Beat }
+            if (left == 0) return end(now)
+            total = answered + left
             question = rhythm.next()
             roundString = if (question!!.kind == Kind.NEW) 5 else ROUND_STRINGS.random(random)
             return count(now)
         }
         question = planner.next()
+        val item = question!!.item
+        steps = if (item is Everywhere) item.steps else listOf(item as Note)
+        flat = random.nextBoolean()
+        failed = false
+        stepTimes.clear()
+        startStep(0)
+        return listen(now)
+    }
+
+    private fun startStep(index: Int) {
+        step = index
         wrongs = 0
         helped = false
         strange = false
         timed = true
         lastMs = null
+        heard = null
+    }
+
+    private fun nextStep(now: Int): Boolean {
+        startStep(step + 1)
+        return listen(now)
+    }
+
+    private fun listen(now: Int): Boolean {
         askedHop = now
         lastSoundHop = now
         return go(Phase.ASKING, now)
     }
 
     private fun end(now: Int): Boolean {
-        total = done.size
-        val fretboard = done.filter { it.question.item is Note && !it.question.item.open && it.question.kind != Kind.NEW && (it.ms != null || !it.clean) }
+        total = answered
+        val fretboard = done.filter { (it.question.item is Everywhere || it.question.item is Note && !it.question.item.open) && it.question.kind != Kind.NEW && (it.ms != null || !it.clean) }
         val enough = fretboard.size >= SCORED
         val result = LessonResult(
             today,
@@ -244,6 +286,7 @@ class Lesson(
         const val QUESTIONS = 30
         const val QUESTIONS_WITH_ROUNDS = 20
         const val ROUNDS = 5
+        const val EVERYWHERE_WEIGHT = 3
 
         /** Quante risposte servono perché oggi conti come un giorno con la chitarra. */
         const val DAY_ANSWERS = 5
@@ -251,6 +294,7 @@ class Lesson(
         const val MAX_WRONGS = 5
         const val SILENCE_HOPS = 300
         const val RIGHT_HOPS = 120
+        const val STEP_HOPS = 60
         const val SKIPPED_HOPS = 250
         const val HINT_HOPS = 1500
         const val NEW_HINT_HOPS = 600
