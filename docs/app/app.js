@@ -33,11 +33,13 @@ const ICONS = {
     metronome: '<path d="M9 4h6l3 16H6zM12 14l5-7"/>',
     path: '<path d="M4 18l5-6 4 3 7-9"/><circle cx="4" cy="18" r="1"/><circle cx="20" cy="6" r="1"/>',
     bars: '<path d="M6 20v-6M12 20V9M18 20V4"/>',
+    chords: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="1.6"/><circle cx="14" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/>',
     check: '<path d="M5 13l4.5 4.5L19 7"/>',
     again: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/>',
 };
 const seconds = (ms) => t.seconds(Math.max(0.1, ms / 1000));
-const itemName = (item) => (item.bpm ? t.itemBeat(item.perBeat, item.bpm) : item.everywhere ? t.itemEverywhere(t.notes[item.note]) : item.open ? t.itemOpen(openName(item)) : t.itemName(t.notes[item.note], item.string));
+const chordNames = (item) => item.chords.map((c) => t.chordShort(t.notes[c.root], c.minor)).join(", ");
+const itemName = (item) => (item.chords ? t.itemChords(chordNames(item), item.lowest) : item.bpm ? t.itemBeat(item.perBeat, item.bpm) : item.everywhere ? t.itemEverywhere(t.notes[item.note]) : item.open ? t.itemOpen(openName(item)) : t.itemName(t.notes[item.note], item.string));
 /** I due Mi a vuoto hanno bisogno di un nome diverso. */
 const openName = (item) => t.notes[item.note] + (item.string === 6 ? ` ${t.lowE}` : item.string === 1 ? ` ${t.highE}` : "");
 const OPEN = [64, 59, 55, 50, 45, 40];
@@ -47,11 +49,12 @@ function neck(string, dots, names = t.stringNames) {
     const left = 34, top = 8, row = 30, fret = 23.2, nut = left + 24;
     const y = (s) => top + 15 + (s - 1) * row, x = (f) => (f === 0 ? left + 12 : nut + (f - 0.5) * fret);
     let s = `<rect x="${left}" y="${top}" width="${24 + 12 * fret + 4}" height="${6 * row}" rx="16" fill="#22315C"/>`;
-    if (string) s += `<rect x="${left}" y="${y(string) - 15}" width="${24 + 12 * fret + 4}" height="30" fill="#FFF" fill-opacity=".16"/>`;
+    const marked = [string].flat();
+    for (const n of marked) if (n) s += `<rect x="${left}" y="${y(n) - 15}" width="${24 + 12 * fret + 4}" height="30" fill="#FFF" fill-opacity=".16"/>`;
     for (let f = 0; f < 12; f++) s += `<path d="M${nut + f * fret} ${top}v${6 * row}" stroke="#8C9CCB" stroke-width="${f === 0 ? 5 : 1.6}"/>`;
     for (let n = 1; n <= 6; n++) {
         s += `<path d="M${left} ${y(n)}h${24 + 12 * fret + 4}" stroke="#C9D3EA" stroke-width="${1 + n * 0.45}"/>`;
-        s += `<text x="${left - 8}" y="${y(n) + 5}" text-anchor="end" font-size="14" ${n === string ? 'font-weight="700" fill="#17233F"' : 'fill="#55607A"'}>${names[n - 1]}</text>`;
+        s += `<text x="${left - 8}" y="${y(n) + 5}" text-anchor="end" font-size="14" ${marked.includes(n) ? 'font-weight="700" fill="#17233F"' : 'fill="#55607A"'}>${names[n - 1]}</text>`;
     }
     for (const f of [0, 3, 5, 7, 9, 12]) s += `<text x="${x(f)}" y="${top + 6 * row + 18}" text-anchor="middle" font-size="14" font-weight="600" fill="#55607A">${f}</text>`;
     for (const d of dots) s += `<circle cx="${x(d.fret)}" cy="${y(d.string)}" r="14.5" fill="${d.wrong ? "#FF8A70" : "#8ADBA6"}" stroke="#FFF" stroke-width="2.4" ${d.wrong ? 'stroke-dasharray="4 3"' : ""}/><text x="${x(d.fret)}" y="${y(d.string) + 4.5}" text-anchor="middle" font-size="12.5" font-weight="700" fill="#17233F">${d.label}</text>`;
@@ -76,6 +79,7 @@ function home(error = "") {
     app.querySelector("#settings").onclick = settings;
     const start = app.querySelector("#start");
     if (start) start.onclick = () => begin(start);
+    app.querySelectorAll("[data-only]").forEach((b) => { b.onclick = () => begin(b, b.dataset.only); });
 }
 
 const playedToday = (data) => data.lessons.some((l) => l.day === today());
@@ -86,16 +90,18 @@ function startButton(data) {
         : `<div class="start"><button class="main-button" id="start">${t.startLesson}</button></div>`;
 }
 
+const skillName = (s) => (s.level ? t.skills[s.id] : t.chordSkill(t.skills[s.id]));
 const level = (n, symbol) => `<div class="level"><span class="badge">${icon(symbol)}</span><div><p>${t.level(n)}</p><h2>${t.levelNames[n - 1]}</h2></div></div>`;
 const bars = (fraction) => `<div class="bars" aria-hidden="true">${[1, 2, 3, 4].map((n) => `<i class="${fraction * 4 >= n - 0.001 || (n === 1 && fraction > 0) ? "on" : ""}"></i>`).join("")}</div>`;
 
 function path(data) {
-    const next = data.skills.find((s) => s.open && !s.acquired);
+    const next = data.skills.find((s) => s.level && s.open && !s.acquired);
     const cards = (n) => data.skills.filter((s) => s.level === n).map((s) => {
         const status = !s.open ? t.lockedAfter[s.id] : !s.started ? t.nextNew : s.acquired || s.due <= today() ? t.reviewIn(s.due - today()) : t.inProgress;
-        return `<div class="card skill ${s.open ? "" : "locked"} ${s === next ? "current" : ""}"><span class="badge">${icon(s.level === 2 ? ICONS.metronome : s.id === "OPEN_STRINGS" ? ICONS.fork : ICONS.grid)}</span><div><h3>${t.skills[s.id]}</h3><p>${status}</p>${bars(s.fraction)}</div></div>`;
+        return `<div class="card skill ${s.open ? "" : "locked"} ${s === next ? "current" : ""}"><span class="badge">${icon(s.level === 0 ? ICONS.chords : s.level === 2 ? ICONS.metronome : s.id === "OPEN_STRINGS" ? ICONS.fork : ICONS.grid)}</span><div><h3>${t.skills[s.id]}</h3><p>${status}</p>${bars(s.fraction)}</div><button class="try" data-only="${s.id}" aria-label="${(s.open ? t.practiseLabel : t.tryLabel)(skillName(s))}">${s.open ? t.practise : t.tryIt}</button></div>`;
     }).join("");
-    return level(1, ICONS.note) + cards(1) + level(2, ICONS.metronome) + cards(2) + level(3, ICONS.grid) + cards(3) + level(4, ICONS.path) + `<p class="muted">${t.later}</p>`;
+    return level(1, ICONS.note) + cards(1) + level(2, ICONS.metronome) + cards(2) + level(3, ICONS.grid) + cards(3) + level(4, ICONS.path) + `<p class="muted">${t.later}</p>`
+        + `<div class="level"><span class="badge">${icon(ICONS.chords)}</span><div><p>${t.sidePath}</p><h2>${t.chordsTitle}</h2></div></div><p class="muted">${t.chordsText}</p>` + cards(0);
 }
 
 function progress(data) {
@@ -105,17 +111,17 @@ function progress(data) {
     const month = Array.from({ length: count }, (_, i) => played.has(dayOf(first) + i));
     const lessons = data.lessons.filter((l) => l.score !== null && l.score !== undefined).slice(-8).reverse();
     const weak = data.skills.flatMap((s) => s.items).filter((i) => i.weak);
-    const timed = Object.entries(Object.groupBy(data.skills.flatMap((s) => s.items).filter((i) => i.ms && !i.open && !i.bpm), (i) => (i.everywhere ? "0" : i.string))).reverse();
+    const timed = Object.entries(Object.groupBy(data.skills.flatMap((s) => s.items).filter((i) => i.ms && !i.open && !i.bpm && !i.chords), (i) => (i.everywhere ? "0" : i.string))).reverse();
     const beats = data.skills.filter((s) => s.level === 2 && s.items.some((i) => i.ms));
     return `
         <section class="card"><h2>${t.daysTitle(month.filter(Boolean).length)}</h2><p class="muted">${t.month(now)}</p>
             <div class="calendar" aria-hidden="true">${month.map((on, i) => `<span class="${on ? "on" : ""}">${i + 1}</span>`).join("")}</div></section>
-        <section class="card"><h2>${t.abilities}</h2>${data.skills.map((s) => `<div class="ability"><b>${t.skills[s.id]}</b><span>${!s.started ? t.notStarted : s.due <= today() ? t.reviewToday : s.acquired ? t.acquired : t.inProgress.toLowerCase()}</span><div class="meter"><i style="width:${s.fraction * 100}%"></i></div></div>`).join("")}</section>
+        <section class="card"><h2>${t.abilities}</h2>${data.skills.map((s) => `<div class="ability"><b>${skillName(s)}</b><span>${!s.started ? t.notStarted : s.due <= today() ? t.reviewToday : s.acquired ? t.acquired : t.inProgress.toLowerCase()}</span><div class="meter"><i style="width:${s.fraction * 100}%"></i></div></div>`).join("")}</section>
         <section class="card"><h2>${t.timesTitle}</h2><p class="muted">${timed.length ? t.timesText : t.timesEmpty}</p>
             ${timed.map(([string, items]) => `<h3 class="muted" style="font-size:16px;margin-top:12px">${string === "0" ? t.skills.EVERYWHERE : t.stringTitle(string)}</h3><div class="times">${items.map((i) => `<div><b>${t.notes[i.note]}</b>${seconds(i.ms)}${i.firstMs ? `<br><span class="muted">${t.before(seconds(i.firstMs))}</span>` : ""}</div>`).join("")}</div>`).join("")}</section>
         ${beats.length ? `<section class="card"><h2>${t.beatsTitle}</h2><p class="muted">${t.beatsText}</p>${beats.map((s) => `<h3 class="muted" style="font-size:16px;margin-top:12px">${t.skills[s.id]}</h3><div class="times">${s.items.filter((i) => i.ms).map((i) => `<div><b>${i.bpm}</b>${t.milliseconds(i.ms)}</div>`).join("")}</div>`).join("")}</section>` : ""}
         ${lessons.length ? `<section class="card"><h2>${t.lessonsTitle}</h2><table><thead><tr><th></th><th>${t.score}</th><th>${t.time}</th></tr></thead><tbody>${lessons.map((l) => `<tr><td>${t.date(dateOf(l.day))}</td><td>${l.score}</td><td>${l.ms ? seconds(l.ms) : ""}</td></tr>`).join("")}</tbody></table></section>` : ""}
-        ${weak.length ? `<section class="card"><h2>${t.calmTitle}</h2><p class="muted">${weak.map(itemName).map((name, i) => (i ? name.replace(/^(Il|Una|Due|One|Two) /, (word) => word.toLowerCase()) : name)).join(", ")}</p></section>` : ""}`;
+        ${weak.length ? `<section class="card"><h2>${t.calmTitle}</h2><p class="muted">${weak.map(itemName).map((name, i) => (i ? name.replace(/^(Il|La|Una|Due|One|Two|The) /, (word) => word.toLowerCase()) : name)).join(", ")}</p></section>` : ""}`;
 }
 
 function settings() {
@@ -132,18 +138,19 @@ function settings() {
 
 let lesson = null; // { worker, audio, stream, lock, view }
 
-async function begin(button) {
+/** La lezione di oggi, o una sola abilità se c'è [only]. */
+async function begin(button, only) {
     button.disabled = true;
     try {
         const mic = await openMic();
         const worker = new Worker("worker.js", { type: "module" });
-        lesson = { ...mic, worker, view: null };
+        lesson = { ...mic, worker, only, view: null };
         worker.onmessage = ({ data }) => {
             if (data.view) show(data);
             else app.style.setProperty("--loud", Math.max(0, Math.min(1, (data.loudness - 6) / 40)));
         };
         worker.onerror = () => leave(t.errors.other);
-        worker.postMessage({ start: { saved: read(PROGRESS), today: today() } });
+        worker.postMessage({ start: { saved: read(PROGRESS), today: today(), only } });
         connect();
     } catch (error) {
         home(errorText(error));
@@ -261,7 +268,7 @@ function leave(error) {
 function show({ view, saved }) {
     if (!lesson) return;
     lesson.view = view;
-    const stored = view.answered === 0 || write(PROGRESS, saved);
+    const stored = view.trial || view.answered === 0 || write(PROGRESS, saved);
     if (lesson.stopped) return;
     const counting = view.phase === "COUNT" || view.phase === "PLAYING";
     if (!counting) stopClicks();
@@ -270,13 +277,17 @@ function show({ view, saved }) {
         return end(view.summary, stored);
     }
     const first = app.className !== "lesson";
-    const filled = (view.answered / view.total) * 12;
+    // Gli accordi già suonati di una progressione in corso contano subito.
+    const inside = view.item?.chords && view.phase !== "SKIPPED" && !(view.phase === "RIGHT" && view.step === view.item.chords.length - 1) ? view.step : 0;
+    const filled = ((view.answered + inside) / view.total) * 12;
     app.className = "lesson";
     app.innerHTML = `
         <header class="lesson-top"><button class="icon-button" id="close" aria-label="${t.close}">${icon(ICONS.close, 26, 2.6)}</button>
             <div class="steps" role="img" aria-label="${t.progressLabel(Math.min(view.answered + 1, view.total), view.total)}">${Array.from({ length: 12 }, (_, i) => `<i style="--fill:${Math.max(0, Math.min(1, filled - i)) * 100}%"></i>`).join("")}</div></header>
-        ${SCREENS[view.phase](view)}`;
+        ${(view.item?.chords && CHORD_SCREENS[view.phase] || SCREENS[view.phase])(view)}`;
     app.querySelector("#close").onclick = () => leave();
+    const skip = app.querySelector("#skip");
+    if (skip) skip.onclick = () => lesson.worker.postMessage({ skip: true });
     if (counting) {
         if (lesson.clicks?.round !== view.round) { stopClicks(); playClicks(view); }
         else showBeat(lesson.clicks.beat, view.countIn);
@@ -299,7 +310,7 @@ const where = (item) => (item.open ? t.hintOpen(openName(item), item.string) : t
 
 // Finché si cerca una corda a vuoto, accanto alle corde ci sono i numeri: i nomi sarebbero la risposta.
 const question = (view, dots, text = "") => `
-    <main class="body"><p class="kind">${t.kinds[view.kind]}${view.steps ? `. ${t.askEverywhere(view.step + 1, view.steps.length)}` : ""}</p><h1 class="ask" data-say>${title(view)}</h1>${bigNote(view)}
+    <main class="body"><p class="kind">${view.trial ? t.trialKind : t.kinds[view.kind]}${view.steps ? `. ${t.askEverywhere(view.step + 1, view.steps.length)}` : ""}</p><h1 class="ask" data-say>${title(view)}</h1>${bigNote(view)}
         ${view.item.open && !dots.length ? neck(0, [], [1, 2, 3, 4, 5, 6]) : neck(view.item.string, [...found(view), ...dots])}${text ? `<p class="explain">${text}</p>` : ""}</main>`;
 
 const SCREENS = {
@@ -315,9 +326,42 @@ const SCREENS = {
     WRONG: wrong,
 };
 
-function round({ kind, item, string, beats }) {
+// ---------- Accordi ----------
+
+const chordName = (c) => t.chord(t.notes[c.root], c.minor);
+const chordDots = (c) => c.dots.map((d) => ({ ...d, label: t.notes[d.note] }));
+
+/** I quattro accordi in fila, così si vede già quello che viene dopo; poi il nome grande di quello da suonare. */
+const chord = (view, dots, text) => `
+    <main class="body"><p class="kind">${view.trial ? t.trialKind : t.kinds[view.kind]}</p>
+        <div class="chords">${view.item.chords.map((c, i) => `<span class="${i < view.step ? "done" : i === view.step ? "now" : ""}">${t.chordShort(t.notes[c.root], c.minor)}</span>`).join("")}</div>
+        <h1 class="chord" data-say>${chordName(view.chord)}</h1><p class="where">${t.askChord(view.item.lowest, view.item.lowFret, view.item.highFret)}</p>
+        ${neck([0, 1, 2].map((i) => view.item.lowest - i), dots)}${text ? `<p class="explain">${text}</p>` : ""}</main>`;
+const chordFoot = (text) => `<footer class="foot">${WAVE}<span>${text}</span><button class="try" id="skip">${t.skip}</button></footer>`;
+
+function chordWrong(view) {
+    const off = view.gaps.map((gap, i) => ({ gap, string: view.item.lowest - i })).filter((x) => x.gap);
+    // Una nota sola fuori posto si può dire quale; altrimenti si dice che accordo si è sentito.
+    const one = off.length === 1 && Math.abs(off[0].gap) <= 2 ? off[0] : null;
+    const [heading, detail] = view.missing ? [t.chordMissing, t.chordMissingText]
+        : view.sameNotes ? [t.chordElsewhere, t.chordElsewhereText]
+        : one ? [t.chordString(one.string, t.gap(one.gap).replace(/^./, (c) => c.toLowerCase())), ""]
+        : view.heardChord ? [t.chordHeard(chordName(view.heardChord)), ""] : [t.chordOther, ""];
+    const dot = one && !view.missing ? view.chord.dots.filter((d) => d.string === one.string).map((d) => ({ string: d.string, fret: d.fret + one.gap, label: t.notes[(d.note + one.gap + 12) % 12], wrong: true })) : [];
+    return chord(view, [...chordDots(view.chord), ...dot], `<b class="heard" data-say>${heading}</b>${detail || t.chordHint}`) + chordFoot(t.playToGoOn(chordName(view.chord)));
+}
+
+const CHORD_SCREENS = {
+    ASKING: (view) => chord(view, [], view.kind === "NEW" && view.step === 0 ? t.chordTip : "") + chordFoot(t.listening),
+    HINT: (view) => chord(view, chordDots(view.chord), t.chordHint) + chordFoot(t.playToGoOn(chordName(view.chord))),
+    WRONG: chordWrong,
+    RIGHT: (view) => chord(view, chordDots(view.chord), "") + `<footer class="foot right"><span class="tick">${icon(ICONS.check, 30, 3)}</span><div><h2 data-say>${t.right}</h2>${view.step < view.item.chords.length - 1 ? t.chordNext : view.answered < view.total ? t.rightNext : t.rightLast}</div></footer>`,
+    SKIPPED: (view) => chord(view, chordDots(view.chord), "") + `<footer class="foot"><div><h2 data-say>${t.skipped}</h2>${view.answered < view.total ? t.skippedText : t.rightLast}</div></footer>`,
+};
+
+function round({ trial, kind, item, string, beats }) {
     const note = openName({ string, note: OPEN[string - 1] % 12 });
-    return `<main class="body"><p class="kind">${t.kinds[kind]}</p><h1 class="ask" data-say>${t.roundTitle(note, string)}</h1>
+    return `<main class="body"><p class="kind">${trial ? t.trialKind : t.kinds[kind]}</p><h1 class="ask" data-say>${t.roundTitle(note, string)}</h1>
         <p class="how"><b data-say>${t.roundHow(item.perBeat)}</b>${t.roundTempo(item.bpm)}</p>
         <div class="beat"><b id="beat" aria-hidden="true">${icon(ICONS.metronome, 84, 1.8)}</b><span id="beat-text">${t.roundWait}</span></div>
         <div class="beats" aria-hidden="true">${"<i></i>".repeat(beats)}</div>
@@ -374,6 +418,7 @@ function wrong(view) {
 }
 
 function end(s, stored) {
+    const trial = lesson.view.trial, title = trial ? t.trialTitle : lesson.only ? t.practiceTitle : t.endTitle;
     const { result, previous } = s;
     const card = [];
     if (s.improved) {
@@ -381,14 +426,14 @@ function end(s, stored) {
         if (item.bpm) card.push([ICONS.metronome, ms ? t.improvedCloser(name) : t.improvedRound(name), ms ? t.improvedBeat(ms, beforeMs) : t.improvedRoundText]);
         else card.push([ICONS.grid, ms ? t.improvedFaster(name) : t.improvedClean(name), ms ? t.improvedTimes(seconds(ms), seconds(beforeMs)) : t.improvedCleanText]);
     }
-    if (s.review) card.push([ICONS.again, (s.review.bpm ? t.reviewRound : t.reviewTomorrow)(itemName(s.review)), t.reviewText]);
+    if (s.review && !trial) card.push([ICONS.again, (s.review.bpm ? t.reviewRound : t.reviewTomorrow)(itemName(s.review)), t.reviewText]);
     const box = (name, value, before) => `<div class="card"><p class="muted">${name}</p><div class="big">${value}</div>${before ? `<p class="muted">${t.lastTime(before)}</p>` : ""}</div>`;
-    app.innerHTML = `<main class="body center"><img src="geco.svg" alt="" width="220" height="220"><h1 data-say>${t.endTitle}</h1><p>${t.endClean(s.clean, s.notes)}${s.rounds ? `<br>${t.endRounds(s.cleanRounds, s.rounds)}` : ""}</p>
+    app.innerHTML = `<main class="body center"><img src="geco.svg" alt="" width="220" height="220"><h1 data-say>${title}</h1>${trial ? `<p>${t.trialText}</p>` : ""}<p>${[s.notes && t.endClean(s.clean, s.notes), s.rounds && t.endRounds(s.cleanRounds, s.rounds), s.progressions && t.endChords(s.cleanProgressions, s.progressions)].filter(Boolean).join("<br>")}</p>
         ${result.score != null ? `<div class="scores">${box(t.score, result.score, previous?.score)}${result.ms ? box(t.time, seconds(result.ms), previous?.ms ? seconds(previous.ms) : "") : ""}</div>` : ""}
         ${card.length ? `<div class="card end-card">${card.map(([symbol, head, text]) => `<div class="skill"><span style="color:var(--blue)">${icon(symbol, 28)}</span><div><h3>${head}</h3><p>${text}</p></div></div>`).join("")}</div>` : ""}
         ${stored ? "" : `<p class="error" role="alert">${t.errors.save}</p>`}</main><div class="buttons"><button class="main-button" id="end">${t.end}</button></div>`;
     scrollTo(0, 0);
-    say(t.endTitle);
+    say(title);
     app.querySelector("#end").onclick = () => leave();
 }
 

@@ -6,6 +6,8 @@ import fretta.audio.Click
 import fretta.audio.ClickTracker
 import fretta.audio.FeatureExtractor
 import fretta.audio.Segmenter
+import fretta.audio.StrumFinder
+import fretta.audio.TriadJudge
 import fretta.audio.WEB_CONFIG
 import fretta.lesson.Beat
 import fretta.lesson.Everywhere
@@ -15,18 +17,28 @@ import fretta.lesson.Lesson
 import fretta.lesson.LessonResult
 import fretta.lesson.Note
 import fretta.lesson.Progress
+import fretta.lesson.Progression
 import fretta.lesson.Round
 import fretta.lesson.Skill
+import fretta.lesson.Strum
+import fretta.lesson.Voicing
 import fretta.lesson.openMidi
 
-/** L'ascolto e la lezione insieme: un blocco di microfono alla volta, nel worker. Gli oggetti che restituisce sono semplici, per postMessage. */
+/**
+ * L'ascolto e la lezione insieme: un blocco di microfono alla volta, nel worker. Gli oggetti che restituisce sono semplici, per postMessage.
+ * Con [only], il nome di una [Skill], si suona solo quella; se il percorso non ci è ancora arrivato è una prova, e i progressi restano com'erano.
+ */
 @JsExport
-class LessonRunner(saved: String, private val today: Int) {
+class LessonRunner(private val saved: String, private val today: Int, only: String?) {
+    private val skill = Skill.entries.find { it.name == only }
     private val progress = Progress(saved)
-    private val lesson = Lesson(progress, today)
+    private val lesson = Lesson(progress, today, only = skill)
+    private val trial = skill != null && !progress.open(skill)
     private var features = FeatureExtractor(WEB_CONFIG)
     private var segmenter = Segmenter(WEB_CONFIG)
     private var clicks = ClickTracker(WEB_CONFIG)
+    private var strums = StrumFinder(WEB_CONFIG.hopSamples)
+    private val judge = TriadJudge(WEB_CONFIG.sampleRate)
     private var firstFrame = -1.0
 
     /** Quanto il suono supera il rumore della stanza, in decibel. */
@@ -40,7 +52,14 @@ class LessonRunner(saved: String, private val today: Int) {
         val event = segmenter.process(sound)
         segmenter.weakOnsetHop?.let(lesson::weakOnset)
         loudness = segmenter.noiseFloorDb?.let { sound.levelDb - it } ?: 0.0
-        return lesson.onHop(event?.let { Heard(it.pitch.midi, it.onsetHop, it.struck, it.replacesLast) })
+        return lesson.onHop(event?.let { Heard(it.pitch.midi, it.onsetHop, it.struck, it.replacesLast) }, strum(block, sound.levelDb, sound.hop))
+    }
+
+    /** Un accordo suonato per intero, quando la lezione ne chiede uno. */
+    private fun strum(block: FloatArray, level: Double, hop: Int): Strum? {
+        val expected = lesson.voicing ?: return null
+        val audio = strums.add(block, level, segmenter.noiseFloorDb ?: return null) ?: return null
+        return Strum(judge.judge(audio, expected.midis), hop + 1 - audio.size / WEB_CONFIG.hopSamples)
     }
 
     /** La pagina suonerà i clic del giro [round] a partire da questi campioni. */
@@ -56,15 +75,20 @@ class LessonRunner(saved: String, private val today: Int) {
         features = FeatureExtractor(WEB_CONFIG)
         segmenter = Segmenter(WEB_CONFIG)
         clicks = ClickTracker(WEB_CONFIG)
+        strums = StrumFinder(WEB_CONFIG.hopSamples)
         firstFrame = -1.0
         lesson.restart()
     }
 
-    fun save(): String = progress.save()
+    /** Lascia la progressione di accordi per un'altra volta. */
+    fun skip(): Boolean = lesson.skip()
+
+    fun save(): String = if (trial) saved else progress.save()
 
     fun view(): dynamic {
         val o = obj()
         o.phase = lesson.phase.name
+        o.trial = trial
         o.answered = lesson.answered
         o.total = lesson.total
         o.wrongs = lesson.wrongs
@@ -78,6 +102,22 @@ class LessonRunner(saved: String, private val today: Int) {
             if (everywhere) {
                 o.step = lesson.step
                 o.steps = lesson.steps.map(::view).toTypedArray()
+            }
+        }
+        lesson.voicing?.let { voicing ->
+            o.step = lesson.step
+            o.chord = view(voicing)
+            lesson.strum?.result?.takeIf { !it.correct }?.let { result ->
+                o.missing = result.incomplete
+                o.sameNotes = result.sameNotes
+                // Per ogni corda, dalla più grave, di quanti tasti è lontana la nota sentita.
+                o.gaps = result.heard.zip(result.expected) { a, b -> a - b }.toTypedArray()
+                (0..11).firstNotNullOfOrNull { root -> listOf(false, true).firstOrNull { minor -> result.heard.map { it % 12 }.toSet() == setOf(root, (root + if (minor) 3 else 4) % 12, (root + 7) % 12) }?.let { root to it } }?.let { (root, minor) ->
+                    val h = obj()
+                    h.root = root
+                    h.minor = minor
+                    o.heardChord = h
+                }
             }
         }
         if (lesson.question?.item is Beat) {
@@ -108,6 +148,8 @@ class LessonRunner(saved: String, private val today: Int) {
             r.notes = s.notes
             r.cleanRounds = s.cleanRounds
             r.rounds = s.rounds
+            r.cleanProgressions = s.cleanProgressions
+            r.progressions = s.progressions
             r.result = view(s.result)
             r.previous = s.previous?.let(::view)
             s.improved?.let { improved ->
@@ -173,12 +215,32 @@ private fun view(item: Item): dynamic {
         o.everywhere = true
         o.note = item.note
     }
+    if (item is Progression) {
+        o.chords = item.chords.map(::view).toTypedArray()
+        o.lowest = item.lowest
+        o.lowFret = item.lowFret
+        o.highFret = item.highFret
+    }
     if (item !is Note) return o
     o.string = item.string
     o.open = item.open
     o.note = item.pitchClass
     o.frets = item.frets.toTypedArray()
     o.openMidi = openMidi(item.string)
+    return o
+}
+
+private fun view(voicing: Voicing): dynamic {
+    val o = obj()
+    o.root = voicing.root
+    o.minor = voicing.minor
+    o.dots = voicing.midis.mapIndexed { i, midi ->
+        val d = obj()
+        d.string = voicing.lowest - i
+        d.fret = voicing.frets[i]
+        d.note = midi % 12
+        d
+    }.toTypedArray()
     return o
 }
 

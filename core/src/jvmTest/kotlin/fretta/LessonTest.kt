@@ -1,5 +1,6 @@
 package fretta
 
+import fretta.audio.TriadResult
 import fretta.lesson.*
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -48,14 +49,14 @@ class LessonTest {
     }
 
     private fun lesson(progress: Progress = Progress(), day: Int = DAY, rounds: Int? = null) =
-        Player(if (rounds == null) Lesson(progress, day, Random(1)) else Lesson(progress, day, Random(1), rounds))
+        Player(if (rounds == null) Lesson(progress, day, Random(1)) else Lesson(progress, day, Random(1), rounds = rounds))
 
     @Test
     fun `le note di ogni corda sono naturali e nei tasti giusti`() {
         assertEquals(listOf(5, 7, 9, 11, 0, 2, 4), Skill.STRING_6.items.map { it.note.pitchClass })
         assertEquals(listOf(3), item(Skill.STRING_5, 0).frets)
         assertEquals(listOf(0, 12), item(Skill.STRING_6, 4).frets)
-        assertEquals(28 + 28 + 7 + 30, Skill.allItems.map { it.id }.toSet().size)
+        assertEquals(28 + 28 + 7 + 30 + 16, Skill.allItems.map { it.id }.toSet().size)
         assertEquals(listOf(6, 8, 10, 1, 3), Skill.SHARPS_6_5.items.take(5).map { it.note.pitchClass })
         assertEquals(listOf(8, 3, 10, 5, 1, 8), Everywhere(0).steps.map { it.frets.first() })
     }
@@ -167,7 +168,7 @@ class LessonTest {
     fun `in poche settimane chi risponde giusto finisce i primi livelli, e le note tornano sempre più di rado`() {
         val progress = Progress()
         for (day in DAY until DAY + 21) lesson(progress, day).whole { q -> if (progress.of(q.item) == null) until(Phase.HINT) else pass(200); right() }
-        val early = Skill.entries.filter { it.level <= 2 }
+        val early = Skill.entries.filter { it.level in 1..2 }
         assertTrue(early.all(progress::acquired))
         assertTrue(early.flatMap { it.items }.all { progress.of(it)!!.box >= 1 }, early.flatMap { it.items }.joinToString { "${it.id}:${progress.of(it)?.box}" })
         assertEquals(21, progress.days.size)
@@ -389,7 +390,102 @@ class LessonTest {
     fun `chi risponde giusto finisce anche il terzo livello`() {
         val progress = Progress()
         for (day in DAY until DAY + 45) lesson(progress, day).whole { pass(200); right() }
-        assertTrue(Skill.entries.all(progress::acquired), Skill.entries.joinToString { "$it ${progress.fraction(it)}" })
-        println("livelli finiti: " + (0..45).first { d -> Skill.allItems.all { i -> progress.of(i)!!.answers.first().day <= DAY + d } })
+        val levels = Skill.entries - Skill.chords.toSet()
+        assertTrue(levels.all(progress::acquired), Skill.entries.joinToString { "$it ${progress.fraction(it)}" })
+        println("livelli finiti: " + (0..45).first { d -> levels.flatMap { it.items }.all { i -> progress.of(i)!!.answers.first().day <= DAY + d } })
+    }
+
+    // ---------- Accordi ----------
+
+    /** L'ascolto ha riconosciuto le note [heard] mentre la lezione aspettava l'accordo di adesso. */
+    private fun Player.strum(heard: List<Int> = lesson.voicing!!.midis, noise: Boolean = false, late: Int = 45) {
+        val expected = lesson.voicing!!.midis
+        lesson.onHop(strum = Strum(TriadResult(heard, expected, if (heard == expected) 1.0 else 0.6, 0.5, if (noise) 0.4 else 0.8), hop - late)); hop++
+    }
+
+    private fun chords(progress: Progress = Progress(), skill: Skill = Skill.CHORDS_C_321) = Player(Lesson(progress, DAY, Random(1), skill)).apply { until(Phase.ASKING) }
+
+    @Test
+    fun `ogni accordo ha le sue note e in quei tasti si suona in un modo solo`() {
+        for (p in Skill.chords.flatMap { it.items }.map { it as Progression }) {
+            assertTrue(p.highFret - p.lowFret <= 4, p.id)
+            for (v in p.chords) {
+                fun tones(midis: List<Int>) = midis.map { it % 12 }.toSet()
+                assertEquals(setOf(v.root, (v.root + if (v.minor) 3 else 4) % 12, (v.root + 7) % 12), tones(v.midis), "${p.id} $v")
+                val range = p.lowFret..p.highFret
+                val ways = range.flatMap { a -> range.flatMap { b -> range.map { c -> v.copy(frets = listOf(a, b, c)) } } }.filter { tones(it.midis) == tones(v.midis) }
+                assertEquals(listOf(v), ways, p.id)
+            }
+            assertTrue(p.chords.zipWithNext().all { (a, b) -> a.frets.zip(b.frets).all { (x, y) -> kotlin.math.abs(x - y) <= 4 } }, p.id)
+        }
+        assertEquals("a3-C.Am.F.G", Skill.CHORDS_C_321.items[1].id)
+    }
+
+    @Test
+    fun `una progressione aspetta senza limite, ignora i rumori e si ferma sull'accordo sbagliato`() {
+        val progress = Progress()
+        val p = chords(progress)
+        val item = p.lesson.question!!.item
+        p.pass(100); p.strum(noise = true, heard = listOf(50, 54, 57))
+        assertEquals(Phase.ASKING, p.lesson.phase)
+        p.play(64)
+        assertEquals(Phase.ASKING, p.lesson.phase)
+        p.until(Phase.HINT)
+        p.pass(30_000)
+        assertEquals(Phase.HINT, p.lesson.phase)
+        val first = p.lesson.voicing!!.midis
+        p.strum()
+        assertEquals(Phase.RIGHT, p.lesson.phase)
+        p.until(Phase.ASKING)
+        assertEquals(1, p.lesson.step)
+        // Lo stesso accordo ripetuto subito non è un errore, più tardi sì.
+        p.pass(60); p.strum(first)
+        assertEquals(Phase.ASKING, p.lesson.phase)
+        p.pass(250); p.strum(first)
+        assertEquals(Phase.WRONG, p.lesson.phase)
+        p.strum(); p.until(Phase.ASKING); p.strum(late = 35)
+        assertEquals(Phase.RIGHT, p.lesson.phase)
+        p.until(Phase.ASKING); p.strum(late = 20)
+        assertEquals(Lesson.PROGRESSION_WEIGHT, p.lesson.answered)
+        assertFalse(progress.of(item)!!.answers.single().clean)
+        // Non era riuscita: si ripete, una volta sola.
+        p.until(Phase.ASKING)
+        assertEquals(item, p.lesson.question!!.item)
+        p.lesson.skip()
+        assertEquals(Phase.SKIPPED, p.lesson.phase)
+        p.until(Phase.ASKING)
+        assertNotEquals(item, p.lesson.question!!.item)
+    }
+
+    @Test
+    fun `le progressioni imparate tornano nella lezione del giorno`() {
+        val progress = Progress()
+        val p = chords(progress)
+        while (p.lesson.phase != Phase.DONE) if (p.lesson.phase == Phase.ASKING) { p.pass(300); p.strum() } else p.pass(1)
+        assertEquals(4, p.lesson.summary!!.cleanProgressions)
+        assertTrue(progress.acquired(Skill.CHORDS_C_321) && progress.open(Skill.CHORDS_C_432))
+        assertEquals(emptyList(), progress.lessons)
+        assertEquals(setOf(DAY), progress.days)
+        for (day in listOf(DAY + 1, DAY + 3)) {
+            val q = lesson(Progress(progress.save()), day)
+            while (q.lesson.phase != Phase.DONE) if (q.lesson.phase == Phase.ASKING) { q.pass(100); if (q.lesson.voicing != null) q.strum() else q.right() } else q.pass(1)
+            assertEquals(if (day == DAY + 1) 0 else 1, q.lesson.summary!!.progressions)
+            assertEquals(q.lesson.total, q.lesson.answered)
+        }
+    }
+
+    @Test
+    fun `ogni abilità si può suonare da sola, anche da chi comincia`() {
+        for (skill in Skill.entries) {
+            val asked = HashSet<Item>()
+            val p = Player(Lesson(Progress(), DAY, Random(2), skill))
+            while (p.lesson.phase != Phase.DONE) when {
+                p.lesson.phase == Phase.COUNT -> { asked += p.lesson.question!!.item; p.round { 0.0 } }
+                p.lesson.phase == Phase.ASKING -> { asked += p.lesson.question!!.item; p.pass(700); if (p.lesson.voicing != null) p.strum() else p.right() }
+                else -> p.pass(1)
+            }
+            assertTrue(asked.size >= 2 && skill.items.containsAll(asked), "$skill $asked")
+            assertEquals(p.lesson.total, p.lesson.answered)
+        }
     }
 }

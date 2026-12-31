@@ -1,5 +1,5 @@
 // Fa una lezione intera in Chromium: una chitarra registrata risponde a ogni domanda, come farebbe una persona.
-// Uso: node web/lesson.cjs <cartella per le immagini> [lingua] [ritmo | muto | tastiera | diesis]. Con «ritmo» le corde a vuoto sono già acquisite e ci sono i giri a tempo; con «muto» il microfono non sente i clic. Con «tastiera» e «diesis» si arriva alle parti del terzo livello.
+// Uso: node web/lesson.cjs <cartella per le immagini> [lingua] [ritmo | muto | tastiera | diesis | solo=ABILITÀ]. Con «ritmo» le corde a vuoto sono già acquisite e ci sono i giri a tempo; con «muto» il microfono non sente i clic. Con «tastiera» e «diesis» si arriva alle parti del terzo livello. Con «solo=CHORDS_C_321» si suona solo quell'abilità.
 const { chromium } = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 const out = process.argv[2], root = path.join(__dirname, "..");
@@ -83,7 +83,9 @@ function fakeMic() {
     await page.waitForSelector("#start");
     const shot = (name) => page.screenshot({ path: `${out}/${name}.png`, fullPage: false });
     await shot("percorso");
-    await page.click("#start");
+    const only = process.argv.find((a) => a.startsWith("solo="))?.slice(5), saved = () => page.evaluate(() => localStorage.getItem("fretta-web.progressi"));
+    const before = await saved();
+    await page.click(only ? `[data-only=${only}]` : "#start");
     const seen = new Set();
     let asked = 0, wrongDone = false, hintDone = false, unexpected = 0, n = 0, rounds = 0;
     const start = Date.now();
@@ -107,6 +109,25 @@ function fakeMic() {
         if (v.phase === "NO_CLICK") { console.log(`giro ${rounds}: clic non sentito`); continue; }
         if (v.phase === "PLAYING") { await page.waitForTimeout(1500); await shot(`giro-${rounds}-suona`); continue; }
         if (v.phase === "ROUND") { console.log(`giro ${rounds}: ${v.item.id} corda ${v.string}`, v.clean, JSON.stringify(v.offsets)); await shot(`giro-${rounds}-fine`); continue; }
+        if (v.chord) {
+            const open = [64, 59, 55, 50, 45, 40], notes = v.chord.dots.map((d) => open[d.string - 1] + d.fret);
+            const strum = (midis) => page.evaluate((m) => m.forEach((midi, i) => pluck(midi, 0.9, ctx.currentTime + 0.02 + i * 0.012)), midis);
+            if (v.phase === "ASKING") {
+                asked++;
+                // Il primo accordo si aspetta; il secondo ha una nota sbagliata, il terzo è un altro accordo, al quinto manca una corda, il decimo si salta.
+                if (asked === 1) continue;
+                await page.waitForTimeout(asked === 4 ? 520 : 700);
+                if (asked === 10) { await page.click("#skip"); continue; }
+                await strum(asked === 2 ? [notes[0], notes[1] - 1, notes[2]] : asked === 3 ? [57, 60, 64] : asked === 5 ? notes.slice(1) : notes);
+            } else if (v.phase === "HINT") { await page.waitForTimeout(500); await strum(notes); }
+            else if (v.phase === "WRONG") {
+                console.log(`accordo ${asked}:`, await page.textContent(".heard"));
+                await shot(`accordo-${asked}`);
+                if (![2, 3, 5].includes(asked)) unexpected++;
+                await page.waitForTimeout(1500); await strum(notes);
+            }
+            continue;
+        }
         const midi = v.item ? v.item.openMidi + v.item.frets[0] : 0;
         if (v.phase === "ASKING") {
             asked++;
@@ -131,6 +152,7 @@ function fakeMic() {
     }
     console.log(`${asked} domande in ${Math.round((Date.now() - start) / 1000)} s; fasi: ${[...seen].join(" ")}; errori non voluti: ${unexpected}`);
     await page.screenshot({ path: `${out}/fine.png`, fullPage: true });
+    if (only) console.log("progressi cambiati:", before !== await saved());
     await page.click("#end");
     await page.screenshot({ path: `${out}/percorso-dopo.png`, fullPage: true });
     await page.click("[data-tab=progress]");
@@ -142,7 +164,7 @@ function fakeMic() {
     await context.setOffline(true);
     await page.goto(`${url}app/`);
     await page.waitForSelector("#start");
-    console.log("senza rete:", await page.textContent("h1"), "/", await page.textContent("#start"), "/ salvati:", await page.evaluate(() => localStorage.getItem("fretta-web.progressi").split("\n").length), "righe");
+    console.log("senza rete:", await page.textContent("h1"), "/", await page.textContent("#start"), "/ salvati:", await page.evaluate(() => localStorage.getItem("fretta-web.progressi")?.split("\n").length ?? 0), "righe");
     console.log("errori della pagina:", errors);
     await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
