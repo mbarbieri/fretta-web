@@ -5,29 +5,41 @@ private val OPEN = listOf(64, 59, 55, 50, 45, 40)
 
 fun openMidi(string: Int) = OPEN[string - 1]
 
-/** Le abilità del livello 1, nell'ordine in cui si imparano. I progressi salvano le [Item.id], non questi nomi. */
-enum class Skill(val items: List<Item>) {
-    OPEN_STRINGS(listOf(6, 5, 4, 3, 2, 1).map { Item(it, null) }),
-    STRING_6(naturals(6)),
-    STRING_5(naturals(5)),
+/**
+ * Le abilità, nell'ordine in cui compaiono. Ognuna si apre dopo [after]: il tempo chiede solo le corde a vuoto, quindi va avanti
+ * insieme alle note sulla tastiera. I progressi salvano gli [Item.id], non questi nomi.
+ */
+enum class Skill(val level: Int, val items: List<Item>, val after: Skill?) {
+    OPEN_STRINGS(1, listOf(6, 5, 4, 3, 2, 1).map { Note(it, null) }, null),
+    STRING_6(1, naturals(6), OPEN_STRINGS),
+    STRING_5(1, naturals(5), STRING_6),
+    BEATS(2, listOf(60, 80, 100, 120).map { Beat(it, 1) }, OPEN_STRINGS),
+    HALF_BEATS(2, listOf(50, 60, 70, 80).map { Beat(it, 2) }, BEATS),
     ;
 
     companion object {
+        val notes = entries.filter { it.level == 1 }
+        val rhythm = entries.filter { it.level == 2 }
         val allItems = entries.flatMap { it.items }
     }
 }
 
+/** Una cosa da imparare, che torna nei ripassi. */
+sealed interface Item {
+    /** Compare nei progressi salvati: non va cambiato. */
+    val id: String
+}
+
 /**
- * Una cosa da trovare: una corda a vuoto, o una nota naturale su una corda.
+ * Una nota da trovare: una corda a vuoto, o una nota naturale su una corda.
  * Una nota vale in tutti i punti della corda fino al tasto 12: il Mi sulla corda 6 è a vuoto e al 12.
  */
-data class Item(val string: Int, private val note: Int?) {
+data class Note(val string: Int, private val note: Int?) : Item {
     val open get() = note == null
     val pitchClass get() = note ?: (openMidi(string) % 12)
     val frets get() = if (open) listOf(0) else (0..12).filter { (openMidi(string) + it) % 12 == note }
 
-    /** Compare nei progressi salvati: non va cambiato. */
-    val id get() = if (open) "v$string" else "$string-$note"
+    override val id get() = if (open) "v$string" else "$string-$note"
 
     val midis get() = frets.map { openMidi(string) + it }
 
@@ -38,5 +50,17 @@ data class Item(val string: Int, private val note: Int?) {
     fun accepts(midi: Int) = midi in midis || midi - 12 in midis
 }
 
+/** Un giro a tempo: [perBeat] note per battito, a [bpm] battiti al minuto. */
+data class Beat(val bpm: Int, val perBeat: Int) : Item {
+    override val id get() = "t$perBeat-$bpm"
+
+    /** Quanti blocchi da 10 ms ci sono tra un battito e l'altro, e tra una nota e l'altra. */
+    val beatHops get() = 6000.0 / bpm
+    val noteHops get() = beatHops / perBeat
+
+    /** Fino a che distanza dal battito una nota è a tempo: più larga quando si va piano. */
+    val windowMs get() = (noteHops * 10 * 0.1).toInt().coerceIn(40, 60)
+}
+
 /** Dal tasto 1 al 12, così si comincia dal fondo del manico. */
-private fun naturals(string: Int) = (1..12).map { (openMidi(string) + it) % 12 }.filter { it in setOf(0, 2, 4, 5, 7, 9, 11) }.map { Item(string, it) }
+private fun naturals(string: Int) = (1..12).map { (openMidi(string) + it) % 12 }.filter { it in setOf(0, 2, 4, 5, 7, 9, 11) }.map { Note(string, it) }

@@ -2,14 +2,19 @@
 
 package fretta
 
+import fretta.audio.Click
+import fretta.audio.ClickTracker
 import fretta.audio.FeatureExtractor
 import fretta.audio.Segmenter
 import fretta.audio.WEB_CONFIG
+import fretta.lesson.Beat
 import fretta.lesson.Heard
 import fretta.lesson.Item
 import fretta.lesson.Lesson
 import fretta.lesson.LessonResult
+import fretta.lesson.Note
 import fretta.lesson.Progress
+import fretta.lesson.Round
 import fretta.lesson.Skill
 import fretta.lesson.openMidi
 
@@ -20,22 +25,37 @@ class LessonRunner(saved: String, private val today: Int) {
     private val lesson = Lesson(progress, today)
     private var features = FeatureExtractor(WEB_CONFIG)
     private var segmenter = Segmenter(WEB_CONFIG)
+    private var clicks = ClickTracker(WEB_CONFIG)
+    private var firstFrame = -1.0
 
     /** Quanto il suono supera il rumore della stanza, in decibel. */
     var loudness = 0.0; private set
 
-    /** Vero se la schermata cambia. */
-    fun listen(block: FloatArray): Boolean {
-        val frame = features.process(block)
-        val event = segmenter.process(frame)
-        loudness = segmenter.noiseFloorDb?.let { frame.levelDb - it } ?: 0.0
-        return lesson.onHop(event?.let { Heard(it.pitch.midi, it.onsetHop, it.struck) })
+    /** [frame] è il numero del primo campione, sull'orologio che suona i clic. Vero se la schermata cambia. */
+    fun listen(block: FloatArray, frame: Double): Boolean {
+        if (firstFrame < 0) firstFrame = frame
+        clicks.add(block)?.let { click -> click.at?.let { lesson.clickHeard(click.index, it.toDouble() / WEB_CONFIG.hopSamples) } }
+        val sound = features.process(block)
+        val event = segmenter.process(sound)
+        segmenter.weakOnsetHop?.let(lesson::weakOnset)
+        loudness = segmenter.noiseFloorDb?.let { sound.levelDb - it } ?: 0.0
+        return lesson.onHop(event?.let { Heard(it.pitch.midi, it.onsetHop, it.struck, it.replacesLast) })
+    }
+
+    /** La pagina suonerà i clic del giro [round] a partire da questi campioni. */
+    fun schedule(round: Int, frames: DoubleArray) {
+        if (round != lesson.roundNumber || firstFrame < 0) return
+        val starts = frames.map { (it - firstFrame).toInt() }
+        clicks.schedule(starts)
+        lesson.clicksScheduled(starts.map { it.toDouble() / WEB_CONFIG.hopSamples })
     }
 
     /** Dopo un'interruzione del microfono. */
     fun restart() {
         features = FeatureExtractor(WEB_CONFIG)
         segmenter = Segmenter(WEB_CONFIG)
+        clicks = ClickTracker(WEB_CONFIG)
+        firstFrame = -1.0
         lesson.restart()
     }
 
@@ -49,8 +69,24 @@ class LessonRunner(saved: String, private val today: Int) {
         o.wrongs = lesson.wrongs
         o.ms = lesson.lastMs
         lesson.question?.let { o.kind = it.kind.name; o.item = view(it.item) }
-        lesson.heard?.let { heard ->
-            val item = lesson.question!!.item
+        if (lesson.question?.item is Beat) {
+            o.round = lesson.roundNumber
+            o.leadMs = lesson.leadHops * 10
+            o.string = lesson.roundString
+            o.countIn = Round.COUNT_IN
+            o.beats = Round.BEATS
+            lesson.roundResult?.let { result ->
+                o.offsets = result.offsets.toTypedArray()
+                o.windowMs = result.windowMs
+                o.clean = result.clean
+                o.early = result.early
+                o.late = result.late
+                o.missed = result.missed
+            }
+        }
+        val item = lesson.question?.item
+        val heard = lesson.heard
+        if (heard != null && item is Note) {
             o.heard = heard.midi
             // Lo scarto dal punto giusto più vicino, in tasti.
             o.gap = item.midis.map { heard.midi - it }.minByOrNull { kotlin.math.abs(it) }
@@ -58,7 +94,9 @@ class LessonRunner(saved: String, private val today: Int) {
         lesson.summary?.let { s ->
             val r = obj()
             r.clean = s.clean
-            r.answers = s.answers
+            r.notes = s.notes
+            r.cleanRounds = s.cleanRounds
+            r.rounds = s.rounds
             r.result = view(s.result)
             r.previous = s.previous?.let(::view)
             s.improved?.let { improved ->
@@ -78,6 +116,9 @@ class LessonRunner(saved: String, private val today: Int) {
 @JsExport fun blockSamples(): Int = WEB_CONFIG.hopSamples
 @JsExport fun sampleRate(): Int = WEB_CONFIG.sampleRate
 
+/** Il suono del metronomo. */
+@JsExport fun click(): FloatArray = Click.samples(WEB_CONFIG.sampleRate)
+
 /** Ciò che mostrano Percorso e Progressi. */
 @JsExport
 fun overview(saved: String, today: Int): dynamic {
@@ -88,6 +129,7 @@ fun overview(saved: String, today: Int): dynamic {
     o.skills = Skill.entries.map { skill ->
         val s = obj()
         s.id = skill.name
+        s.level = skill.level
         s.open = progress.open(skill)
         s.acquired = progress.acquired(skill)
         s.started = skill.items.any { progress.of(it) != null }
@@ -111,6 +153,12 @@ fun overview(saved: String, today: Int): dynamic {
 
 private fun view(item: Item): dynamic {
     val o = obj()
+    o.id = item.id
+    if (item is Beat) {
+        o.bpm = item.bpm
+        o.perBeat = item.perBeat
+    }
+    if (item !is Note) return o
     o.string = item.string
     o.open = item.open
     o.note = item.pitchClass

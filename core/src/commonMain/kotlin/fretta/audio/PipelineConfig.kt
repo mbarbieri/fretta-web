@@ -39,6 +39,7 @@ data class PipelineConfig(
     val fluxW3: Int = 8,
     val fluxDelta: Double = 0.1,
     val repluckRiseDb: Double = 4.5,
+    val weakRiseDb: Double = 1.0,
     val minIoiMs: Double = 50.0,
 
     // Segmenter: confirmation. A frame is pitched when confidence >= this and f0 is in range.

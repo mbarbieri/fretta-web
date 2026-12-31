@@ -1,10 +1,12 @@
-// Raccoglie il microfono in blocchi di 10 ms e li manda alla lezione.
+// Raccoglie il microfono in blocchi di 10 ms e li manda alla lezione, con il numero del loro primo campione.
+// Quel numero viene dallo stesso orologio che suona i clic: così ciò che si sente e ciò che si suona si confrontano.
 class Mic extends AudioWorkletProcessor {
     constructor(options) {
         super();
         this.size = options.processorOptions.block;
         this.block = new Float32Array(this.size);
         this.filled = 0;
+        this.start = 0;
         this.next = -1;
         this.port.onmessage = ({ data }) => { this.out = data; };
     }
@@ -13,17 +15,18 @@ class Mic extends AudioWorkletProcessor {
         const input = inputs[0][0];
         const length = input ? input.length : 128;
         // Un salto dell'orologio è audio perso: si riempie di silenzio, così i tempi restano giusti.
-        if (this.next >= 0 && currentFrame > this.next) this.add(null, currentFrame - this.next);
-        this.add(input, length);
+        if (this.next >= 0 && currentFrame > this.next) this.add(null, currentFrame - this.next, this.next);
+        this.add(input, length, currentFrame);
         this.next = currentFrame + length;
         return true;
     }
 
-    add(samples, length) {
+    add(samples, length, frame) {
         for (let i = 0; i < length; i++) {
+            if (this.filled === 0) this.start = frame + i;
             this.block[this.filled++] = samples ? samples[i] : 0;
             if (this.filled === this.size) {
-                this.out?.postMessage(this.block, [this.block.buffer]);
+                this.out?.postMessage({ block: this.block, frame: this.start }, [this.block.buffer]);
                 this.block = new Float32Array(this.size);
                 this.filled = 0;
             }

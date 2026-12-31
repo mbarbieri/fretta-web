@@ -1,5 +1,5 @@
 // Fa una lezione intera in Chromium: una chitarra registrata risponde a ogni domanda, come farebbe una persona.
-// Uso: node web/lesson.cjs <cartella per le immagini>
+// Uso: node web/lesson.cjs <cartella per le immagini> [lingua] [ritmo | muto]. Con «ritmo» le corde a vuoto sono già acquisite e ci sono i giri a tempo; con «muto» il microfono non sente i clic.
 const { chromium } = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 const out = process.argv[2], root = path.join(__dirname, "..");
@@ -23,10 +23,19 @@ function fakeMic() {
             for (let i = 0; i < n.length; i++) n[i] = (Math.random() - 0.5) * 0.0006;
             const s = new AudioBufferSourceNode(this, { buffer: noise, loop: true });
             s.connect(window.out); s.start();
+            // L'altoparlante arriva al microfono in ritardo, come su un telefono.
+            window.room = new DelayNode(this, { delayTime: window.LATENCY, maxDelayTime: 1 });
+            window.room.connect(new GainNode(this, { gain: window.CLICK })).connect(window.out);
         }
     };
+    window.LATENCY = 0.2;
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (to, ...rest) {
+        if (to === this.context.destination) connect.call(this, window.room);
+        return connect.call(this, to, ...rest);
+    };
     navigator.mediaDevices.getUserMedia = async () => window.out.stream;
-    window.pluck = async (midi, seconds = 0.9) => {
+    window.pluck = async (midi, seconds = 0.9, when = ctx.currentTime) => {
         // Le corde registrate più vicine, portate alla nota voluta.
         window.takes ??= {};
         const [name, from] = window.source(midi);
@@ -34,8 +43,8 @@ function fakeMic() {
         const s = new AudioBufferSourceNode(ctx, { buffer: window.takes[name], playbackRate: 2 ** ((midi - from.midi) / 12) });
         const g = new GainNode(ctx, { gain: 1 });
         s.connect(g).connect(window.out);
-        s.start(0, from.at, seconds * s.playbackRate.value);
-        g.gain.setValueAtTime(1, ctx.currentTime + seconds - 0.05); g.gain.linearRampToValueAtTime(0, ctx.currentTime + seconds);
+        s.start(when, from.at, seconds * s.playbackRate.value);
+        g.gain.setValueAtTime(1, when + seconds - 0.02); g.gain.linearRampToValueAtTime(0, when + seconds);
     };
 }
 
@@ -45,7 +54,7 @@ function fakeMic() {
     await new Promise((r) => server.listen(0, r));
     const url = `http://localhost:${server.address().port}/`;
     const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
-    const context = await browser.newContext({ viewport: { width: 393, height: 780 }, deviceScaleFactor: 1, locale: process.argv[3] ?? "it-IT" });
+    const context = await browser.newContext({ viewport: { width: 393, height: 780 }, deviceScaleFactor: 1, locale: process.argv[3] || "it-IT" });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
@@ -55,8 +64,11 @@ function fakeMic() {
         window.source = (midi) => ["20261215-105550_semi_voice_recognition_open-strings.wav", s.reduce((a, b) => (Math.abs(b.midi - midi) < Math.abs(a.midi - midi) ? b : a))];
         // La prova legge le stesse cose che riceve la pagina.
         const W = Worker;
-        window.Worker = class extends W { constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.view) (window.views ??= []).push({ ...data.view, at: performance.now() }); }); } };
+        window.Worker = class extends W { postMessage(m, ...a) { if (m.clicks) window.clicks = m.clicks; super.postMessage(m, ...a); } constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.view) (window.views ??= []).push({ ...data.view, at: performance.now() }); }); } };
     }, sources);
+    const mute = process.argv.includes("muto"), rhythm = mute || process.argv.includes("ritmo");
+    await page.addInitScript((level) => { window.CLICK = level; }, mute ? 0 : 0.05);
+    if (rhythm) await page.addInitScript(() => { if (!localStorage.getItem("fretta-web.progressi")) { const d = Math.floor(Date.now() / 864e5) - 1; localStorage.setItem("fretta-web.progressi", ["fretta-web|1", ...[6, 5, 4, 3, 2, 1].map((s) => `nota|v${s}|1|${d + 3}|${d}|${d}:1:900`)].join("\n")); } });
     await page.goto(url + (process.argv[3]?.startsWith("en") ? "en/" : ""));
     await page.screenshot({ path: `${out}/sito.png` });
     await page.click(".open");
@@ -65,13 +77,28 @@ function fakeMic() {
     await shot("percorso");
     await page.click("#start");
     const seen = new Set();
-    let asked = 0, wrongDone = false, hintDone = false, unexpected = 0, n = 0;
+    let asked = 0, wrongDone = false, hintDone = false, unexpected = 0, n = 0, rounds = 0;
     const start = Date.now();
     for (;;) {
         await page.waitForFunction((k) => (window.views?.length ?? 0) > k, n, { timeout: 90000 });
         const v = await page.evaluate((k) => window.views[k], n++);
         if (!seen.has(v.phase)) { seen.add(v.phase); await page.waitForTimeout(120); await shot(`fase-${v.phase}`); }
         if (v.phase === "DONE") { console.log("fine:", JSON.stringify(v.summary)); break; }
+        if (v.phase === "COUNT") {
+            rounds++;
+            // Il secondo giro è in anticipo, il quarto salta due note.
+            const early = rounds === 2 ? -0.09 : 0, skip = rounds === 4 ? [2, 5] : [];
+            await page.waitForFunction((r) => window.clicks?.round === r, v.round);
+            await page.evaluate(({ v, early, skip }) => {
+                const per = v.item.perBeat, gap = 60 / v.item.bpm / per, midi = [64, 59, 55, 50, 45, 40][v.string - 1];
+                for (let i = 0; i < v.beats * per; i++) if (!skip.includes(i)) pluck(midi, Math.min(0.9, gap - 0.01), clicks.frames[v.countIn] / 48000 + LATENCY + i * gap + early - 0.028);
+            }, { v, early, skip });
+            await page.waitForTimeout(v.leadMs + 300); await shot(`giro-${rounds}-conto`);
+            continue;
+        }
+        if (v.phase === "NO_CLICK") { console.log(`giro ${rounds}: clic non sentito`); continue; }
+        if (v.phase === "PLAYING") { await page.waitForTimeout(1500); await shot(`giro-${rounds}-suona`); continue; }
+        if (v.phase === "ROUND") { console.log(`giro ${rounds}: ${v.item.id} corda ${v.string}`, v.clean, JSON.stringify(v.offsets)); await shot(`giro-${rounds}-fine`); continue; }
         const midi = v.item ? v.item.openMidi + v.item.frets[0] : 0;
         if (v.phase === "ASKING") {
             asked++;

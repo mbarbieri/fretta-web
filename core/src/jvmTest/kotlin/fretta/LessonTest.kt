@@ -1,13 +1,16 @@
 package fretta
 
 import fretta.lesson.*
+import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlin.test.*
 
 private const val DAY = 20_000
 
+private val Item.note get() = this as Note
+
 class LessonTest {
-    private fun item(skill: Skill, note: Int) = skill.items.first { it.pitchClass == note }
+    private fun item(skill: Skill, note: Int) = skill.items.first { it is Note && it.pitchClass == note } as Note
 
     /** Fa passare il tempo finché la schermata cambia. */
     private fun Lesson.wait(limit: Int = 20_000): Int = (1..limit).first { onHop() }
@@ -17,21 +20,42 @@ class LessonTest {
         fun pass(hops: Int) = repeat(hops) { lesson.onHop(); hop++ }
         fun until(phase: Phase) { var left = 20_000; while (lesson.phase != phase) { check(left-- > 0) { "resta in ${lesson.phase}" }; pass(1) } }
         fun play(midi: Int, struck: Boolean = true) { lesson.onHop(Heard(midi, hop, struck)); hop++ }
-        fun right() = play(lesson.question!!.item.midis.first())
-        /** Tutta la lezione: [answer] risponde a ogni domanda. */
-        fun whole(answer: Player.(Question) -> Unit) {
-            while (lesson.phase != Phase.DONE) { if (lesson.phase == Phase.ASKING) answer(lesson.question!!) else pass(1) }
+        fun right() = play(lesson.question!!.item.note.midis.first())
+        /** Tutta la lezione: [answer] risponde a ogni nota, [offset] dice di quanti blocchi si sbaglia nei giri a tempo. */
+        fun whole(offset: (Beat, Int) -> Double? = { _, _ -> 0.0 }, answer: Player.(Question) -> Unit) {
+            while (lesson.phase != Phase.DONE) when (lesson.phase) {
+                Phase.ASKING -> answer(lesson.question!!)
+                Phase.COUNT -> round { offset(lesson.question!!.item as Beat, it) }
+                else -> pass(1)
+            }
+        }
+
+        /** Un giro intero, con i clic che arrivano al microfono dopo 20 blocchi. */
+        fun round(clicks: Boolean = true, offset: (Int) -> Double?) {
+            val beat = lesson.question!!.item as Beat
+            val number = lesson.roundNumber
+            val sent = List(Round.COUNT_IN + Round.BEATS) { hop + 50 + it * beat.beatHops }
+            lesson.clicksScheduled(sent)
+            val notes = List(Round.BEATS * beat.perBeat) { n -> offset(n)?.let { sent[Round.COUNT_IN] + 20 + n * beat.noteHops + it } }.filterNotNull().toMutableList()
+            var next = 0
+            while (lesson.phase in setOf(Phase.COUNT, Phase.PLAYING) && lesson.roundNumber == number) {
+                while (clicks && next < sent.size && hop >= sent[next] + 25) { lesson.clickHeard(next, sent[next] + 20); next++ }
+                val note = notes.firstOrNull()?.takeIf { hop >= it + 10 }
+                if (note != null) notes.removeFirst()
+                lesson.onHop(note?.let { Heard(45, it.roundToInt()) }); hop++
+            }
         }
     }
 
-    private fun lesson(progress: Progress = Progress(), day: Int = DAY, total: Int = Lesson.QUESTIONS) = Player(Lesson(progress, day, Random(1), total))
+    private fun lesson(progress: Progress = Progress(), day: Int = DAY, rounds: Int? = null) =
+        Player(if (rounds == null) Lesson(progress, day, Random(1)) else Lesson(progress, day, Random(1), rounds))
 
     @Test
     fun `le note di ogni corda sono naturali e nei tasti giusti`() {
-        assertEquals(listOf(5, 7, 9, 11, 0, 2, 4), Skill.STRING_6.items.map { it.pitchClass })
+        assertEquals(listOf(5, 7, 9, 11, 0, 2, 4), Skill.STRING_6.items.map { it.note.pitchClass })
         assertEquals(listOf(3), item(Skill.STRING_5, 0).frets)
         assertEquals(listOf(0, 12), item(Skill.STRING_6, 4).frets)
-        assertEquals(20, Skill.allItems.map { it.id }.toSet().size)
+        assertEquals(28, Skill.allItems.map { it.id }.toSet().size)
     }
 
     @Test
@@ -54,7 +78,7 @@ class LessonTest {
         val p = lesson(progress)
         p.until(Phase.ASKING)
         val item = p.lesson.question!!.item
-        p.play(item.midis.first() + 2)
+        p.play(item.note.midis.first() + 2)
         assertEquals(Phase.WRONG, p.lesson.phase)
         p.pass(500)
         assertEquals(Phase.WRONG, p.lesson.phase)
@@ -69,7 +93,7 @@ class LessonTest {
     fun `dopo cinque errori la nota resta per un'altra volta`() {
         val p = lesson()
         p.until(Phase.ASKING)
-        val wrong = p.lesson.question!!.item.midis.first() + 1
+        val wrong = p.lesson.question!!.item.note.midis.first() + 1
         repeat(5) { p.play(wrong) }
         assertEquals(Phase.SKIPPED, p.lesson.phase)
         p.until(Phase.ASKING)
@@ -97,9 +121,9 @@ class LessonTest {
         Skill.OPEN_STRINGS.items.forEach { progress.answer(it, true, 1000, DAY - 1) }
         val p = lesson(progress)
         p.until(Phase.ASKING)
-        while (p.lesson.question!!.item.open) { p.right(); p.until(Phase.ASKING) }
+        while (p.lesson.question!!.item.note.open) { p.right(); p.until(Phase.ASKING) }
         p.lesson.onHop(Heard(50, p.hop - 20)); p.hop++
-        p.play(p.lesson.question!!.item.midis.first() + 1, struck = false)
+        p.play(p.lesson.question!!.item.note.midis.first() + 1, struck = false)
         p.play(68)
         assertEquals(Phase.ASKING, p.lesson.phase)
         p.play(68)
@@ -109,7 +133,7 @@ class LessonTest {
     @Test
     fun `una nota letta un'ottava sopra vale, un altro Mi a vuoto no`() {
         assertTrue(item(Skill.STRING_5, 9).accepts(57 + 12))
-        val low = Skill.OPEN_STRINGS.items.first()
+        val low = Skill.OPEN_STRINGS.items.first().note
         assertTrue(low.accepts(52))
         assertFalse(low.accepts(64))
     }
@@ -122,7 +146,7 @@ class LessonTest {
         assertTrue(progress.acquired(Skill.OPEN_STRINGS))
         assertTrue(Skill.STRING_6.items.any { progress.of(it) != null })
         assertEquals(setOf(DAY), progress.days)
-        assertEquals(Lesson.QUESTIONS, p.lesson.summary!!.answers)
+        assertEquals(Lesson.QUESTIONS, p.lesson.summary!!.notes)
     }
 
     @Test
@@ -174,7 +198,7 @@ class LessonTest {
         progress.addLesson(LessonResult(DAY - 3, 70, 5000))
         val p = lesson(progress)
         var failed = false
-        p.whole { q -> pass(200); if (!failed && !q.item.open && q.kind != Kind.NEW) { failed = true; play(q.item.midis.first() + 1) }; right() }
+        p.whole { q -> pass(200); if (!failed && !q.item.note.open && q.kind != Kind.NEW) { failed = true; play(q.item.note.midis.first() + 1) }; right() }
         val s = p.lesson.summary!!
         assertEquals(70, s.previous!!.score)
         assertTrue(s.result.score!! in 60..99, "${s.result}")
@@ -206,5 +230,99 @@ class LessonTest {
         val saved = progress.save()
         assertEquals(saved, Progress(saved).save())
         assertEquals(saved, Progress("nota|boh|1\nnota|v6\nlezione|x\n\u0000\n$saved").save())
+    }
+
+    /** Chi ha già le corde a vuoto: la lezione arriva subito ai giri. */
+    private fun rhythm(progress: Progress = Progress()): Player {
+        Skill.OPEN_STRINGS.items.forEach { progress.answer(it, true, 1000, DAY - 1) }
+        return lesson(progress).apply { while (lesson.phase != Phase.COUNT) if (lesson.phase == Phase.ASKING) right() else pass(1) }
+    }
+
+    @Test
+    fun `i giri a tempo arrivano dopo le corde a vuoto, in fondo alla lezione`() {
+        assertEquals(30, lesson().lesson.total)
+        val p = rhythm()
+        assertEquals(20, p.lesson.answered)
+        assertEquals(25, p.lesson.total)
+        assertEquals(Beat(60, 1), p.lesson.question!!.item)
+        p.whole { right() }
+        val s = p.lesson.summary!!
+        assertEquals(listOf(20, 5, 5), listOf(s.notes, s.rounds, s.cleanRounds))
+    }
+
+    @Test
+    fun `chi va a tempo sale un gradino alla volta, dal più lento`() {
+        val p = rhythm()
+        val asked = ArrayList<Item>()
+        p.whole({ beat, _ -> if (asked.lastOrNull() != beat) asked += beat; 1.0 }) { right() }
+        assertEquals(listOf<Item>(Beat(60, 1), Beat(80, 1), Beat(100, 1), Beat(120, 1), Beat(50, 2)), asked)
+    }
+
+    @Test
+    fun `un giro fuori tempo si vede, si ripete e dopo tre volte rallenta`() {
+        val progress = Progress()
+        val p = rhythm(progress)
+        p.round { 0.0 }
+        p.until(Phase.COUNT)
+        repeat(3) {
+            assertEquals(Beat(80, 1), p.lesson.question!!.item)
+            p.round { n -> if (n % 2 == 0) -9.0 else 1.0 }
+            assertEquals(Phase.ROUND, p.lesson.phase)
+            val r = p.lesson.roundResult!!
+            assertEquals(listOf(4, 0, 0, 4), listOf(r.early, r.late, r.missed, r.inTime))
+            assertFalse(r.clean)
+            p.until(Phase.COUNT)
+        }
+        assertEquals(Beat(60, 1), p.lesson.question!!.item)
+        assertEquals(DAY + 1, progress.of(Beat(80, 1))!!.due)
+    }
+
+    @Test
+    fun `se il clic non si sente lo dice, riprova da sola e poi finisce senza giudicare`() {
+        val progress = Progress()
+        val p = rhythm(progress)
+        repeat(3) {
+            p.round(clicks = false) { 0.0 }
+            assertEquals(Phase.NO_CLICK, p.lesson.phase)
+            while (p.lesson.phase == Phase.NO_CLICK) p.pass(1)
+        }
+        assertEquals(Phase.DONE, p.lesson.phase)
+        assertNull(progress.of(Beat(60, 1)))
+        assertEquals(0, p.lesson.summary!!.rounds)
+        assertEquals(20, p.lesson.total)
+    }
+
+    @Test
+    fun `chi non suona trova la pausa, e il giro riparte con la prima nota`() {
+        val progress = Progress()
+        val p = rhythm(progress)
+        p.round { null }
+        assertEquals(Phase.PAUSED, p.lesson.phase)
+        assertNull(progress.of(Beat(60, 1)))
+        val before = p.lesson.roundNumber
+        p.play(45)
+        assertEquals(Phase.COUNT, p.lesson.phase)
+        assertEquals(before + 1, p.lesson.roundNumber)
+    }
+
+    @Test
+    fun `dopo un'interruzione il giro riparte dai clic`() {
+        val p = rhythm()
+        p.pass(80)
+        p.lesson.restart()
+        p.hop = 0
+        assertEquals(Phase.SILENCE, p.lesson.phase)
+        p.until(Phase.COUNT)
+        p.round { 0.0 }
+        assertTrue(p.lesson.roundResult!!.clean)
+    }
+
+    @Test
+    fun `una nota in più non ruba il posto a quella buona, e una mancata resta vuota`() {
+        val round = Round(Beat(60, 1))
+        round.scheduled(List(12) { 100.0 * it })
+        for (i in 0 until 12) round.click(i, 100.0 * i + 20)
+        listOf(390.0, 422.0, 521.0, 720.0, 820.0, 920.0, 1020.0, 1127.0).forEach(round::note)
+        assertEquals(listOf(20, 10, null, 0, 0, 0, 0, 70), round.result(round.delay()!!).offsets)
     }
 }
