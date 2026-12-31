@@ -36,8 +36,13 @@ details[open] .turn { transform: rotate(180deg); }
 .skill { display: flex; gap: 14px; align-items: center; }
 .skill h3 { font: 700 18px/1.3 Figtree, system-ui, sans-serif; }
 .skill p { font-size: 15px; color: var(--muted); }
+button.skill { width: 100%; text-align: left; -webkit-tap-highlight-color: transparent; }
+button.skill:active { background: #E3EAFD; border-color: var(--blue); }
+.about { min-width: 0; display: grid; }
+.about b { font-size: 18px; line-height: 1.3; }
+.about > span:not(.bars) { font-size: 15px; color: var(--muted); }
 .skill.current { border-color: var(--blue); }
-.skill.current p { color: var(--blue); font-weight: 700; }
+.skill.current .about > span:not(.bars) { color: var(--blue); font-weight: 700; }
 .skill.locked .badge { background: var(--line); }
 .bars { display: flex; gap: 4px; margin-top: 6px; }
 .bars i { width: 22px; height: 8px; border-radius: 4px; background: var(--line); }
