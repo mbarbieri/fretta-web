@@ -21,16 +21,41 @@ enum class Skill(val level: Int, val items: List<Item>, val after: Skill?) {
     SHARPS_6_5(3, sharps(6) + sharps(5), EVERYWHERE),
     SHARPS_4_3(3, sharps(4) + sharps(3), SHARPS_6_5),
     SHARPS_2_1(3, sharps(2) + sharps(1), SHARPS_4_3),
+    QUIET_ONE(2, listOf(70, 80, 90).map { Quiet(1, it) }, HALF_BEATS),
+    QUIET_TWO(2, listOf(70, 80, 90).map { Quiet(2, it) }, QUIET_ONE),
+    QUIET_BACKBEAT(2, listOf(70, 80, 90).map { Quiet(3, it) }, QUIET_TWO),
+    SCALE_MINOR(4, minorPentatonic.plain, SHARPS_2_1),
+    SCALE_MAJOR(4, majorPentatonic.plain, SCALE_MINOR),
+    SCALE_MINOR_PATTERNS(4, minorPentatonic.patterns, SCALE_MAJOR),
+    SCALE_MAJOR_PATTERNS(4, majorPentatonic.patterns, SCALE_MINOR_PATTERNS),
+    SCALE_MINOR_TIMED(4, minorPentatonic.timed, SCALE_MAJOR),
+    SCALE_MAJOR_TIMED(4, majorPentatonic.timed, SCALE_MINOR_TIMED),
+    BEND_HALF(5, listOf(Bend(3, 7, 1), Bend(2, 8, 1), Bend(1, 8, 1)), SCALE_MAJOR),
+    BEND_WHOLE(5, listOf(Bend(3, 7, 2), Bend(2, 8, 2), Bend(1, 8, 2)), BEND_HALF),
+    LEGATO(6, legato, BEND_WHOLE),
+    EAR_NEAR(7, listOf(2, 3, 4, 5).map { Phrase(it, false) }, STRING_5),
+    EAR_JUMPS(7, listOf(3, 4, 5).map { Phrase(it, true) }, EAR_NEAR),
+    THIRDS(8, changes, LEGATO),
+    THREE_NOTES(8, improvisations, SCALE_MAJOR),
+    TONES_ORDER(0, chordTones, null),
+    TONES_ONE(0, singleTones, TONES_ORDER),
+    TONES_ZONE(0, zoneTones, TONES_ONE),
     CHORDS_C_321(0, progressions(3, "C F G C", "C Am F G", "Dm G Em Am", "Am F C G"), null),
     CHORDS_C_432(0, progressions(4, "C F G C", "C Am F G", "Dm G Em Am", "Am F C G"), CHORDS_C_321),
     CHORDS_G_321(0, progressions(3, "G C D G", "G Em C D", "Am D G Em", "Em C G D"), CHORDS_C_432),
     CHORDS_G_432(0, progressions(4, "G C D G", "G Em C D", "Am D G Em", "Em C G D"), CHORDS_G_321),
+    CHANGES_321(0, pairs(3, "C F", "C G", "Am F", "G Em", "Dm G"), CHORDS_C_321),
+    CHANGES_432(0, pairs(4, "C F", "C G", "Am F", "G Em", "Dm G"), CHANGES_321),
+    ARPEGGIO_ONE(0, arpeggiosOne, CHORDS_C_321),
+    ARPEGGIO_321(0, arpeggios(3), ARPEGGIO_ONE),
+    ARPEGGIO_432(0, arpeggios(4), ARPEGGIO_321),
     ;
 
     companion object {
-        val notes = entries.filter { it.level == 1 || it.level == 3 }
+        val notes = entries.filter { s -> s.items.all { it is Note || it is Everywhere } }
         val rhythm = entries.filter { it.level == 2 }
-        val chords = entries.filter { it.level == 0 }
+        /** Tutto il resto: esercizi più lunghi, pochi per lezione. */
+        val extras = entries - notes.toSet() - rhythm.toSet()
         val allItems = entries.flatMap { it.items }
     }
 }
@@ -67,24 +92,12 @@ data class Everywhere(val note: Int) : Item {
     val steps get() = (6 downTo 1).map { Note(it, note) }
 }
 
-/** Un giro a tempo: [perBeat] note per battito, a [bpm] battiti al minuto. */
-data class Beat(val bpm: Int, val perBeat: Int) : Item {
-    override val id get() = "t$perBeat-$bpm"
-
-    /** Quanti blocchi da 10 ms ci sono tra un battito e l'altro, e tra una nota e l'altra. */
-    val beatHops get() = 6000.0 / bpm
-    val noteHops get() = beatHops / perBeat
-
-    /** Fino a che distanza dal battito una nota è a tempo: più larga quando si va piano. */
-    val windowMs get() = (noteHops * 10 * 0.1).toInt().coerceIn(40, 60)
-}
-
 /** Una triade su tre corde vicine: [lowest] è la corda più grave, [frets] i tasti dalla più grave alla più acuta. */
 data class Voicing(val root: Int, val minor: Boolean, val lowest: Int, val frets: List<Int>) {
     val midis get() = frets.mapIndexed { i, fret -> openMidi(lowest - i) + fret }
 }
 
-/** Una progressione di quattro accordi, tutti in posizioni vicine sulle stesse tre corde. */
+/** Una progressione di accordi, tutti in posizioni vicine sulle stesse tre corde. */
 data class Progression(private val names: String, val lowest: Int) : Item {
     override val id get() = "a$lowest-${names.replace(' ', '.')}"
     val chords = names.split(" ").map { name -> Voicing(ROOTS.getValue(name.first()), name.endsWith("m"), lowest, SHAPES.getValue(lowest).getValue(name)) }
@@ -99,6 +112,9 @@ private val SHAPES = mapOf(
     3 to mapOf("C" to listOf(5, 5, 3), "Dm" to listOf(7, 6, 5), "D" to listOf(7, 7, 5), "Em" to listOf(4, 5, 3), "F" to listOf(5, 6, 5), "G" to listOf(4, 3, 3), "Am" to listOf(5, 5, 5)),
     4 to mapOf("C" to listOf(5, 5, 5), "Dm" to listOf(7, 7, 6), "D" to listOf(7, 7, 7), "Em" to listOf(5, 4, 5), "F" to listOf(7, 5, 6), "G" to listOf(5, 4, 3), "Am" to listOf(7, 5, 5)),
 )
+
+/** Due accordi soli, quattro volte avanti e indietro. */
+private fun pairs(lowest: Int, vararg names: String) = names.map { pair -> Progression(List(4) { pair }.joinToString(" "), lowest) }
 
 private fun progressions(lowest: Int, vararg names: String) = names.map { Progression(it, lowest) }
 

@@ -1,6 +1,6 @@
 # fretta-web
 
-App web per esercitarsi con la chitarra: lezioni brevi che ascoltano, vanno avanti da sole e si fermano solo sugli errori. Per ora contiene un percorso a parte con le progressioni di accordi e tre livelli: "Prime note", le corde a vuoto e le note naturali sulle corde 6 e 5; "A tempo", una o due note per clic del metronomo; "Tutta la tastiera", le altre corde, la stessa nota su ogni corda, diesis e bemolli.
+App web per esercitarsi con la chitarra: lezioni brevi che ascoltano, vanno avanti da sole e si fermano solo sugli errori. Il percorso ha otto livelli: prime note, a tempo, tutta la tastiera, scale, bending, legato, a orecchio, improvvisare. Accanto c'è un percorso a parte sugli accordi: le loro note, progressioni, cambi e arpeggi.
 
 Il sito è su https://fretta.stratodev.org e l’app su https://fretta.stratodev.org/app/. GitHub Pages pubblica `docs/` così com’è; `docs/CNAME` contiene l’indirizzo. Audio e progressi restano sul telefono.
 
@@ -51,3 +51,14 @@ node web/lesson.cjs <cartella immagini> [en-GB] [ritmo | muto | solo=ABILITÀ]  
 - Sul manico ogni intervallo ha un colore e una forma, decisi in `INTERVALS` di `app.js`: tonica cerchio verde, terza triangolo giallo, quinta quadrato azzurro. Una nota sbagliata è bianca, tratteggiata di rosso.
 - L'app sente le note, non le corde: se le note sono giuste si fida.
 - Una progressione imparata torna nella lezione di oggi, una al giorno al massimo.
+
+## Regole degli altri esercizi
+
+- Gli esercizi fatti di più note (`Run`) aspettano senza limite; «Salta» li lascia per un'altra volta. Nella lezione di oggi ce ne sono al massimo due, di cui uno nuovo (`ExtraPlanner`).
+- **Sequenze** (`LineRun`: scale, arpeggi, note dell'accordo, legato): si fermano su una nota sbagliata e si riprendono da lì, o da una o due note prima. Negli arpeggi le corde suonano insieme e si può leggere una nota molto più grave: vale se quella attesa è un suo armonico.
+- **Legato**: l'app controlla le note e l'ordine, non se sono state suonate senza plettro né quanto sono uniformi.
+- **Frasi** (`PhraseRun`): mentre il telefono suona non si ascolta. Dopo due errori si vedono tutte le note.
+- **Bending** (`BendRun`): prima si suona la nota d'arrivo, che fa da riferimento, poi si tira la corda. È giusto entro 25 centesimi, tenuto per 350 ms.
+- **Clic che sparisce** (`Quiet`): finestra di 80 ms. Lo spostamento è quello alla fine dei silenzi, rispetto alle note suonate con il clic.
+- **La terza al cambio** (`Changes`): conta solo la terza sul primo battito di ogni accordo nuovo, entro 200 ms.
+- **Tre note** (`Improvise`): conta solo il compito, cioè note permesse, pause e nota finale; non quanto è bella l'improvvisazione.

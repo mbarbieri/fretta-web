@@ -3,6 +3,7 @@ package fretta
 import fretta.audio.*
 import fretta.lesson.*
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlin.test.*
@@ -54,6 +55,51 @@ class RhythmListeningTest {
             segmenter.weakOnsetHop?.let { round.weak(it.toDouble()) }
         }
         return round.delay()?.let { round.result(it) }
+    }
+
+    /** Una sequenza di note a tempo: ogni nota è la corda registrata più vicina, portata all'altezza voluta. */
+    private fun playNotes(beat: Timed, notes: List<Pair<Double, Int>>, random: Random = Random(2)): RoundResult? {
+        val gap = beat.beatHops * 480
+        val sent = List(Round.COUNT_IN + beat.beats) { (48_000 + it * gap).toInt() }
+        val latency = 9_400
+        val audio = FloatArray(sent.last() + 48_000 * 3) { (random.nextFloat() - 0.5f) * 0.0006f }
+        val starts = notes.map { (sent[Round.COUNT_IN] + latency + it.first * gap).toInt() }
+        notes.forEachIndexed { n, (_, midi) ->
+            val open = plucks.keys.minBy { abs(it - midi) }
+            val sound = plucks.getValue(open)[n % 3]
+            val speed = 2.0.pow((midi - open) / 12.0)
+            val end = minOf((sound.size / speed).toInt() - 2, (starts.getOrNull(n + 1) ?: Int.MAX_VALUE) - starts[n])
+            for (i in 0 until end) audio[starts[n] + i] += (i * speed).let { at -> sound[at.toInt()] + (sound[at.toInt() + 1] - sound[at.toInt()]) * (at - at.toInt()).toFloat() } * minOf(1f, (end - i) / 240f)
+        }
+        val click = Click.samples(48_000)
+        for (s in sent) for (i in click.indices) audio[s + latency + i] += 0.05f * click[i]
+        val features = FeatureExtractor(WEB_CONFIG)
+        val segmenter = Segmenter(WEB_CONFIG)
+        val tracker = ClickTracker(WEB_CONFIG).apply { schedule(sent) }
+        val round = Round(beat).apply { scheduled(sent.map { it / 480.0 }) }
+        for (hop in 0 until audio.size / 480) {
+            val block = audio.copyOfRange(hop * 480, hop * 480 + 480)
+            tracker.add(block)?.let { c -> c.at?.let { round.click(c.index, it / 480.0) } }
+            segmenter.process(features.process(block))?.let { if (it.struck || it.replacesLast) round.note(it.onsetHop.toDouble(), it.pitch.midi, it.replacesLast) }
+            segmenter.weakOnsetHop?.let { round.weak(it.toDouble()) }
+        }
+        return round.delay()?.let { round.result(it) }
+    }
+
+    @Test
+    fun `le scale a tempo si leggono nota per nota`() {
+        var noticed = 0
+        val scales = (Skill.SCALE_MINOR_TIMED.items + Skill.SCALE_MAJOR_TIMED.items).filterIsInstance<TimedLine>()
+        for (beat in scales) {
+            val notes = beat.targets.mapIndexed { i, t -> i.toDouble() / beat.perBeat to t.spot.midi }
+            val right = playNotes(beat, notes)!!
+            assertTrue(right.clean && right.wrong.all { it == null }, "$beat: ${right.offsets} ${right.wrong}")
+            val wrong = playNotes(beat, notes.mapIndexed { i, n -> if (i == 5 || i == 9) n.first to n.second + 1 else n })!!
+            assertTrue(wrong.wrong.filterIndexed { i, _ -> i != 5 && i != 9 }.all { it == null }, "$beat: ${wrong.wrong}")
+            noticed += listOf(5, 9).count { wrong.wrong[it] != null }
+        }
+        // Alle velocità più alte qualcuna sfugge: meglio così che accusare di un errore che non c'è.
+        assertTrue(noticed >= scales.size * 2 * 0.75, "note sbagliate viste: $noticed su ${scales.size * 2}")
     }
 
     private val beats = Skill.rhythm.flatMap { it.items }.filterIsInstance<Beat>()

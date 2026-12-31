@@ -10,6 +10,7 @@ onmessage = ({ data }) => {
     if (data.start) runner = new LessonRunner(data.start.saved, data.start.today, data.start.only);
     if (data.restart) runner.restart();
     if (data.skip && runner.skip()) send();
+    if (data.again && runner.again()) send();
     if (data.clicks) runner.schedule(data.clicks.round, data.clicks.frames);
     if (data.port) {
         // I blocchi del microfono di prima non contano più.
@@ -28,7 +29,7 @@ function listen(block, frame) {
     if (runner.listen(block, frame)) send();
     loudest = Math.max(loudest, runner.loudness);
     if (++blocks % 6 === 0) {
-        postMessage({ loudness: loudest });
+        postMessage({ loudness: loudest, bent: runner.bent });
         loudest = 0;
     }
 }
