@@ -10,6 +10,7 @@ import fretta.audio.StrumFinder
 import fretta.audio.TriadJudge
 import fretta.audio.WEB_CONFIG
 import fretta.music.A4_HZ
+import fretta.tuner.Tuner
 import fretta.lesson.*
 import kotlin.math.log2
 
@@ -175,6 +176,30 @@ class LessonRunner(private val saved: String, private val today: Int, only: Stri
             }
             r.review = s.review?.let(::view)
             o.summary = r
+        }
+        return o
+    }
+}
+
+/** L'accordatore: un blocco di 10 ms alla volta, come la lezione. */
+@JsExport
+class TunerRunner {
+    private val features = FeatureExtractor(WEB_CONFIG)
+    private val tuner = Tuner(WEB_CONFIG)
+
+    fun listen(block: FloatArray) = tuner.process(features.process(block))
+
+    fun view(): dynamic {
+        val o = obj()
+        o.tooQuiet = tuner.tooQuiet
+        o.tuned = tuner.tuned.toTypedArray()
+        tuner.reading?.let {
+            o.midi = it.midi
+            o.cents = it.cents
+            o.string = it.string
+            o.off = it.off
+            o.inTune = it.inTune
+            o.dimmed = tuner.dimmed
         }
         return o
     }

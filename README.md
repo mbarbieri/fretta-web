@@ -17,6 +17,7 @@ Il sito è su https://fretta.stratodev.org e l’app su https://fretta.stratodev
 ```sh
 ./gradlew :core:jvmTest       # i test dell'ascolto e della lezione
 ./gradlew :core:publishWeb    # dopo ogni modifica: ricompila docs/app/core e aggiorna docs/app/sw.js
+node web/tuner.cjs <cartella immagini>   # l'accordatore in Chromium
 node web/check.mjs            # italiano e inglese hanno le stesse voci
 node web/lesson.cjs <cartella immagini> [en-GB] [ritmo | muto | solo=ABILITÀ]   # una lezione intera (serve Playwright)
 ```
@@ -62,3 +63,9 @@ node web/lesson.cjs <cartella immagini> [en-GB] [ritmo | muto | solo=ABILITÀ]  
 - **Clic che sparisce** (`Quiet`): finestra di 80 ms. Lo spostamento è quello alla fine dei silenzi, rispetto alle note suonate con il clic.
 - **La terza al cambio** (`Changes`): conta solo la terza sul primo battito di ogni accordo nuovo, entro 200 ms.
 - **Tre note** (`Improvise`): conta solo il compito, cioè note permesse, pause e nota finale; non quanto è bella l'improvvisazione.
+
+## Regole dell'accordatore
+
+- Legge l'altezza a ogni blocco di 10 ms con le soglie dell'app Android: mediana di 9 letture, intonata entro 3 centesimi e fino a 5 una volta intonata, La a 440 Hz.
+- Si confronta con la corda a vuoto più vicina, in accordatura normale. Una corda prende il segno dopo 400 ms intonata e lo perde se resta fuori per 800 ms.
+- Il microfono è acceso solo finché si vede la scheda. Non si salva niente.

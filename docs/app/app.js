@@ -2,6 +2,7 @@ import { blockSamples, click, overview, sampleRate } from "./core/core.mjs";
 import { languages } from "./strings.js";
 import { exercises } from "./exercises.js";
 import { pluck } from "./guitar.js";
+import { tunerScreen } from "./tuner.js";
 
 const PROGRESS = "fretta-web.progressi";
 const LANGUAGE = "fretta-web.lingua";
@@ -103,15 +104,17 @@ const say = (text) => { document.getElementById("live").textContent = text; };
 let tab = "path";
 
 function home(error = "") {
+    tuner.stop();
     const data = overview(read(PROGRESS), today());
     app.className = "home";
     app.innerHTML = `
         <header class="top"><h1>${t.tabs[tab]}</h1><button class="icon-button" id="settings" aria-label="${t.settings}">${icon(ICONS.settings)}</button></header>
-        <main class="scroll">${error ? `<p class="error" role="alert">${error}</p>` : ""}${tab === "path" ? path(data) : progress(data)}</main>
+        <main class="scroll">${error ? `<p class="error" role="alert">${error}</p>` : ""}${tab === "path" ? path(data) : tab === "tuner" ? tuner.html() : progress(data)}</main>
         ${tab === "path" ? startButton(data) : ""}
-        <nav>${["path", "progress"].map((id) => `<button data-tab="${id}" ${id === tab ? 'aria-current="page"' : ""}>${icon(ICONS[id === "path" ? "path" : "bars"], 24)}${t.tabs[id]}</button>`).join("")}</nav>`;
+        <nav>${["path", "tuner", "progress"].map((id) => `<button data-tab="${id}" ${id === tab ? 'aria-current="page"' : ""}>${icon({ path: ICONS.path, tuner: ICONS.fork, progress: ICONS.bars }[id], 24)}${t.tabs[id]}</button>`).join("")}</nav>`;
     app.querySelectorAll("[data-tab]").forEach((b) => { b.onclick = () => { tab = b.dataset.tab; home(); scrollTo(0, 0); }; });
-    app.querySelector("#settings").onclick = settings;
+    app.querySelector("#settings").onclick = () => { tuner.stop(); settings(); };
+    if (tab === "tuner") tuner.start();
     const start = app.querySelector("#start");
     if (start) start.onclick = () => begin(start);
     app.querySelectorAll("details").forEach((d) => { d.ontoggle = () => openLevels[d.open ? "add" : "delete"](Number(d.dataset.level)); });
@@ -316,7 +319,9 @@ function interrupted() {
         } catch (error) { leave(errorText(error)); }
     };
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden) interrupted(); });
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { tuner.stop(); interrupted(); } else if (tab === "tuner" && !lesson && !document.querySelector("dialog")) tuner.start();
+});
 
 function leave(error) {
     if (lesson) {
@@ -509,6 +514,8 @@ function end(s, stored) {
 }
 
 const screens = exercises({ app, neck, mark, icon, ICONS, INTERVALS, foot, seconds, chart, texts: () => t, wave: WAVE });
+
+const tuner = tunerScreen({ app, icon, ICONS, openMic, closeMic, errorText, texts: () => t });
 
 navigator.storage?.persist?.().catch(() => {});
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
