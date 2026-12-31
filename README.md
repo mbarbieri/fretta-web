@@ -47,5 +47,7 @@ node web/lesson.cjs <cartella immagini> [en-GB] [ritmo | muto | solo=ABILITÀ]  
 - La lezione aspetta l'accordo senza limite e non va in pausa. Mostra le posizioni dopo 6 secondi se la progressione è nuova, dopo 20 se è un ripasso; «Salta» la lascia per un'altra volta.
 - `StrumFinder` trova la pennata dal volume. `TriadJudge` confronta lo spettro con ogni triade e con quella attesa spostata di una nota: è giusta se nessun'altra lo spiega meglio e se si sentono tre note. Le stesse note lette un'ottava sotto valgono, se vincono di poco.
 - Un suono che nessuna triade spiega sono le dita sulle corde, e si ignora. Anche l'accordo di prima, ripetuto subito, non è un errore.
+- Quando si suona solo in una parte della tastiera, `neck` la mostra chiara e bordata di giallo (`zone`).
+- Sul manico ogni intervallo ha un colore e una forma, decisi in `INTERVALS` di `app.js`: tonica cerchio verde, terza triangolo giallo, quinta quadrato azzurro. Una nota sbagliata è bianca, tratteggiata di rosso.
 - L'app sente le note, non le corde: se le note sono giuste si fida.
 - Una progressione imparata torna nella lezione di oggi, una al giorno al massimo.
